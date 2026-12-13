@@ -55,7 +55,10 @@ func (a *App) newResourceRuntime(ctx context.Context, selected contextstore.Cont
 	}
 	cfg := &restish.Config{APIs: map[string]*restish.APIConfig{"kapten": {
 		BaseURL: selected.APIURL, SpecFiles: []string{path}, CommandLayout: "tags",
-		Profiles: map[string]*config.ProfileConfig{"default": {Auth: &config.AuthConfig{Type: "kapten"}}},
+		// A list answers one page of records at a time and links the next
+		// one: the CLI follows the links and shows every record.
+		Pagination: &config.PaginationConfig{ItemsPath: "records"},
+		Profiles:   map[string]*config.ProfileConfig{"default": {Auth: &config.AuthConfig{Type: "kapten"}}},
 	}}}
 	cli := restish.New()
 	cli.Stdin, cli.Stdout, cli.Stderr = a.In, a.Out, a.Err

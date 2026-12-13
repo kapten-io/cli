@@ -207,10 +207,30 @@ func ensureRestishConfig() (string, error) {
 }
 
 func withPaginatedOutputDefaults(args []string) []string {
-	if len(args) < 2 || !paginatedListCommands()[args[0]+" "+args[1]] {
+	// A page asked for is the only one fetched, wherever the flag stands.
+	if optionSet(args, "--page-number") && !optionSet(args, "--rsh-no-paginate") {
+		args = addDefaults(args, "--rsh-no-paginate")
+	}
+	words := commandWords(args)
+	if len(words) < 2 || !paginatedListCommands()[words[0]+" "+words[1]] {
 		return args
 	}
+	group, command := words[0], words[1]
+	// A list shows every page, unless a page was asked for.
+	collect := !optionSet(args, "--rsh-no-paginate")
+	// Without a page cap of the caller's, the collected answer holds every page.
+	every := collect && !optionSet(args, "--rsh-max-pages")
+	if collect {
+		args = addDefaults(args, "--rsh-collect")
+	}
+	if every {
+		args = addDefaults(args, "--rsh-max-pages", "0")
+	}
 	if outputOptionsSet(args) || os.Getenv("RSH_OUTPUT_FORMAT") != "" || os.Getenv("RSH_FILTER") != "" {
+		// The collected answer names the page after the last one it holds.
+		if collect && !filterSet(args) && os.Getenv("RSH_FILTER") == "" && !rawOutputSet(args) {
+			args = addDefaults(args, "--rsh-filter", collectedPagesFilter)
+		}
 		return args
 	}
 	args = addDefaults(args,
@@ -218,11 +238,56 @@ func withPaginatedOutputDefaults(args []string) []string {
 		"--rsh-output-format", "table",
 	)
 	if !optionSet(args, "--rsh-columns") && os.Getenv("RSH_COLUMNS") == "" {
-		if columns := defaultTableColumns(args[0], args[1]); columns != "" {
+		if columns := defaultTableColumns(group, command); columns != "" {
 			args = addDefaults(args, "--rsh-columns", columns)
 		}
 	}
 	return args
+}
+
+// collectedPagesFilter keeps the collected envelope, whose pagination is the
+// first page's, and sets next_page to the page after the records it holds.
+const collectedPagesFilter = `.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / ((.pagination.total_records / .pagination.total_pages) | ceil) | floor) end) else . end`
+
+// commandWords returns the command's words, after any leading flag and its value.
+func commandWords(args []string) []string {
+	args = beforeDelimiter(args)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			return args[i:]
+		}
+		if !strings.Contains(arg, "=") && valueFlags[arg] {
+			i++
+		}
+	}
+	return nil
+}
+
+// valueFlags are the global flags whose value is the next argument.
+var valueFlags = map[string]bool{
+	"-H": true, "--rsh-header": true, "-q": true, "--rsh-query": true, "-s": true, "--rsh-server": true,
+	"-o": true, "--rsh-output-format": true, "--rsh-print": true, "--rsh-columns": true, "--rsh-sort-by": true,
+	"-c": true, "--rsh-content-type": true, "-f": true, "--rsh-filter": true, "--rsh-filter-lang": true,
+	"--rsh-client-cert": true, "--rsh-client-key": true, "--rsh-tls-signer": true, "--rsh-tls-signer-param": true,
+	"--rsh-ca-cert": true, "--rsh-tls-min-version": true, "-t": true, "--rsh-timeout": true,
+	"-p": true, "--rsh-profile": true, "--rsh-auth": true, "--rsh-retry": true, "--rsh-retry-max-wait": true,
+	"--rsh-max-pages": true, "--rsh-max-items": true, "--rsh-max-body-size": true, "--rsh-config": true,
+	"--context": true,
+}
+
+func filterSet(args []string) bool {
+	for _, arg := range beforeDelimiter(args) {
+		if (strings.HasPrefix(arg, "-f") && !strings.HasPrefix(arg, "--")) || arg == "--rsh-filter" || strings.HasPrefix(arg, "--rsh-filter=") {
+			return true
+		}
+	}
+	return false
+}
+
+func rawOutputSet(args []string) bool {
+	return optionSet(args, "--rsh-headers") || optionSet(args, "--rsh-status") || optionSet(args, "--rsh-silent") ||
+		optionSet(args, "-S")
 }
 
 func defaultTableColumns(group, command string) string {
