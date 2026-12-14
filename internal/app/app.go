@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -256,22 +257,37 @@ func collectedPagesFilter(limit int) string {
 // defaultPageLimit is the Engine's page size when the caller sets none.
 const defaultPageLimit = 10
 
-// pageLimit returns the page size the caller asked for with --page-limit.
+// pageLimit returns the page size of the request: the last one asked for with
+// --page-limit or with page[limit] in -q/--rsh-query, as Restish applies it.
 func pageLimit(args []string) int {
+	limit := defaultPageLimit
 	args = beforeDelimiter(args)
 	for i, arg := range args {
-		value, found := strings.CutPrefix(arg, "--page-limit=")
-		if !found && arg == "--page-limit" && i+1 < len(args) {
-			value, found = args[i+1], true
+		name, value, inline := strings.Cut(arg, "=")
+		if !inline {
+			if i+1 >= len(args) {
+				continue
+			}
+			value = args[i+1]
 		}
-		if !found {
+		var candidate string
+		switch name {
+		case "--page-limit":
+			candidate = value
+		case "-q", "--rsh-query":
+			query, err := url.ParseQuery(value)
+			if err != nil || !query.Has("page[limit]") {
+				continue
+			}
+			candidate = query.Get("page[limit]")
+		default:
 			continue
 		}
-		if limit, err := strconv.Atoi(value); err == nil && limit > 0 {
-			return limit
+		if parsed, err := strconv.Atoi(candidate); err == nil && parsed > 0 {
+			limit = parsed
 		}
 	}
-	return defaultPageLimit
+	return limit
 }
 
 // commandWords returns the command's words, after any leading flag and its value.

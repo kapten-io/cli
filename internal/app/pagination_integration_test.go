@@ -184,3 +184,24 @@ func TestListCappedByPagesNamesTheNextPageOfTheAskedSizeIntegration(t *testing.T
 		t.Fatalf("records = %d, next_page = %v; want 4 records and page 3 next", len(body.Records), body.Pagination["next_page"])
 	}
 }
+
+func TestListCappedNamesTheNextPageOfTheEffectivePageSizeIntegration(t *testing.T) {
+	for _, limit := range [][]string{{"--page-limit", "10", "--page-limit", "20"}, {"-q", "page[limit]=20"}} {
+		pagedProjects(t, 100)
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"kapten", "projects", "list", "--rsh-no-cache"}, limit...)
+		if err := New(&out, &diagnostics).Run(append(args, "--rsh-max-pages", "2", "-o", "json")); err != nil {
+			t.Fatalf("%q: list failed: %v; %s", limit, err, &diagnostics)
+		}
+		var body struct {
+			Records    []any          `json:"records"`
+			Pagination map[string]any `json:"pagination"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &body); err != nil {
+			t.Fatalf("%q: JSON output: %v; %s", limit, err, &out)
+		}
+		if len(body.Records) != 40 || body.Pagination["next_page"] != float64(3) {
+			t.Fatalf("%q: records = %d, next_page = %v; want 40 records and page 3 next", limit, len(body.Records), body.Pagination["next_page"])
+		}
+	}
+}
