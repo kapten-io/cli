@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -229,7 +230,7 @@ func withPaginatedOutputDefaults(args []string) []string {
 	if outputOptionsSet(args) || os.Getenv("RSH_OUTPUT_FORMAT") != "" || os.Getenv("RSH_FILTER") != "" {
 		// The collected answer names the page after the last one it holds.
 		if collect && !filterSet(args) && os.Getenv("RSH_FILTER") == "" && !rawOutputSet(args) {
-			args = addDefaults(args, "--rsh-filter", collectedPagesFilter)
+			args = addDefaults(args, "--rsh-filter", collectedPagesFilter(pageLimit(args)))
 		}
 		return args
 	}
@@ -246,8 +247,32 @@ func withPaginatedOutputDefaults(args []string) []string {
 }
 
 // collectedPagesFilter keeps the collected envelope, whose pagination is the
-// first page's, and sets next_page to the page after the records it holds.
-const collectedPagesFilter = `.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / ((.pagination.total_records / .pagination.total_pages) | ceil) | floor) end) else . end`
+// first page's, and sets next_page to the page that holds the first record left
+// out, for pages of limit records.
+func collectedPagesFilter(limit int) string {
+	return fmt.Sprintf(`.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / %d | floor) end) else . end`, limit)
+}
+
+// defaultPageLimit is the Engine's page size when the caller sets none.
+const defaultPageLimit = 10
+
+// pageLimit returns the page size the caller asked for with --page-limit.
+func pageLimit(args []string) int {
+	args = beforeDelimiter(args)
+	for i, arg := range args {
+		value, found := strings.CutPrefix(arg, "--page-limit=")
+		if !found && arg == "--page-limit" && i+1 < len(args) {
+			value, found = args[i+1], true
+		}
+		if !found {
+			continue
+		}
+		if limit, err := strconv.Atoi(value); err == nil && limit > 0 {
+			return limit
+		}
+	}
+	return defaultPageLimit
+}
 
 // commandWords returns the command's words, after any leading flag and its value.
 func commandWords(args []string) []string {

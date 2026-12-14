@@ -113,7 +113,7 @@ func TestWithPaginatedOutputDefaults(t *testing.T) {
 		{
 			name: "explicit JSON preserves response envelope",
 			args: []string{"projects", "list", "-o", "json"},
-			want: []string{"projects", "list", "-o", "json", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter},
+			want: []string{"projects", "list", "-o", "json", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)},
 		},
 		{
 			name: "explicit filter is preserved",
@@ -123,12 +123,17 @@ func TestWithPaginatedOutputDefaults(t *testing.T) {
 		{
 			name: "a page cap asked for is kept",
 			args: []string{"projects", "list", "--rsh-max-pages", "3", "-o", "json"},
-			want: []string{"projects", "list", "--rsh-max-pages", "3", "-o", "json", "--rsh-collect", "--rsh-filter", collectedPagesFilter},
+			want: []string{"projects", "list", "--rsh-max-pages", "3", "-o", "json", "--rsh-collect", "--rsh-filter", collectedPagesFilter(10)},
+		},
+		{
+			name: "the page size asked for names the next page",
+			args: []string{"projects", "list", "--page-limit=5", "--rsh-max-pages", "2", "-o", "json"},
+			want: []string{"projects", "list", "--page-limit=5", "--rsh-max-pages", "2", "-o", "json", "--rsh-collect", "--rsh-filter", collectedPagesFilter(5)},
 		},
 		{
 			name: "leading global flags",
 			args: []string{"-o", "json", "projects", "list"},
-			want: []string{"-o", "json", "projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter},
+			want: []string{"-o", "json", "projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)},
 		},
 		{
 			name: "a page asked for after leading global flags",
@@ -166,7 +171,7 @@ func TestWithPaginatedOutputDefaultsHonorsEnvironment(t *testing.T) {
 	t.Setenv("RSH_OUTPUT_FORMAT", "yaml")
 	t.Setenv("RSH_FILTER", "")
 	args := []string{"projects", "list"}
-	want := []string{"projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter}
+	want := []string{"projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)}
 
 	if got := withPaginatedOutputDefaults(args); !reflect.DeepEqual(got, want) {
 		t.Fatalf("withPaginatedOutputDefaults() = %#v, want %#v", got, want)

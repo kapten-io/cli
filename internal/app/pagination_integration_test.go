@@ -15,8 +15,9 @@ import (
 	"github.com/kapten-io/cli/internal/credentialstore"
 )
 
-// pagedProjects answers GET /project with one project per page, over the
-// given number of pages, and links the next page as the Engine does.
+// pagedProjects answers GET /project with total projects, in pages of
+// page[limit] projects (10 when not set, as the Engine), and links the next
+// page as the Engine does.
 func pagedProjects(t *testing.T, total int) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mutex sync.Mutex
@@ -26,26 +27,36 @@ func pagedProjects(t *testing.T, total int) (*httptest.Server, func() []string) 
 			http.NotFound(w, r)
 			return
 		}
-		page := r.URL.Query().Get("page[number]")
+		query := r.URL.Query()
+		page := query.Get("page[number]")
 		mutex.Lock()
 		pages = append(pages, page)
 		mutex.Unlock()
-		number := 1
+		number, limit := 1, 10
 		if page != "" {
 			number, _ = strconv.Atoi(page)
 		}
+		if value := query.Get("page[limit]"); value != "" {
+			limit, _ = strconv.Atoi(value)
+		}
+		totalPages := (total + limit - 1) / limit
 		next := any(nil)
-		if number < total {
+		if number < totalPages {
 			next = number + 1
-			w.Header().Set("Link", fmt.Sprintf(`<?page%%5Bnumber%%5D=%d>; rel="next"`, number+1))
+			query.Set("page[number]", strconv.Itoa(number+1))
+			w.Header().Set("Link", fmt.Sprintf(`<?%s>; rel="next"`, query.Encode()))
+		}
+		records := []any{}
+		for index := (number-1)*limit + 1; index <= min(number*limit, total); index++ {
+			records = append(records, map[string]any{
+				"id":   fmt.Sprintf("00000000-0000-4000-8000-%012d", index),
+				"name": fmt.Sprintf("project-%02d", index),
+			})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"records": []any{map[string]any{
-				"id":   fmt.Sprintf("00000000-0000-4000-8000-%012d", number),
-				"name": fmt.Sprintf("project-%02d", number),
-			}},
-			"pagination": map[string]any{"total_records": total, "current_page": number, "total_pages": total, "next_page": next, "prev_page": nil},
+			"records":    records,
+			"pagination": map[string]any{"total_records": total, "current_page": number, "total_pages": totalPages, "next_page": next, "prev_page": nil},
 		})
 	}))
 	t.Cleanup(server.Close)
@@ -68,7 +79,7 @@ func pagedProjects(t *testing.T, total int) (*httptest.Server, func() []string) 
 func TestListShowsEveryPageIntegration(t *testing.T) {
 	_, pages := pagedProjects(t, 2)
 	var out, diagnostics bytes.Buffer
-	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache"}); err != nil {
+	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--page-limit", "1"}); err != nil {
 		t.Fatalf("list failed: %v; %s", err, &diagnostics)
 	}
 	for _, name := range []string{"project-01", "project-02"} {
@@ -84,7 +95,7 @@ func TestListShowsEveryPageIntegration(t *testing.T) {
 func TestListJSONHoldsEveryPageIntegration(t *testing.T) {
 	pagedProjects(t, 2)
 	var out, diagnostics bytes.Buffer
-	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "-o", "json"}); err != nil {
+	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--page-limit", "1", "-o", "json"}); err != nil {
 		t.Fatalf("list failed: %v; %s", err, &diagnostics)
 	}
 	if !strings.Contains(out.String(), "project-01") || !strings.Contains(out.String(), "project-02") {
@@ -105,7 +116,7 @@ func TestListJSONHoldsEveryPageIntegration(t *testing.T) {
 func TestListShowsMoreThanTwentyFivePagesIntegration(t *testing.T) {
 	_, pages := pagedProjects(t, 30)
 	var out, diagnostics bytes.Buffer
-	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "-o", "json"}); err != nil {
+	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--page-limit", "1", "-o", "json"}); err != nil {
 		t.Fatalf("list failed: %v; %s", err, &diagnostics)
 	}
 	if !strings.Contains(out.String(), "project-30") || len(pages()) != 30 {
@@ -124,7 +135,7 @@ func TestListKeepsAPageCapAskedForIntegration(t *testing.T) {
 	} {
 		_, pages := pagedProjects(t, test.total)
 		var out, diagnostics bytes.Buffer
-		if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--rsh-max-pages", "3", "-o", "json"}); err != nil {
+		if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--page-limit", "1", "--rsh-max-pages", "3", "-o", "json"}); err != nil {
 			t.Fatalf("list failed: %v; %s", err, &diagnostics)
 		}
 		if got := len(pages()); got != test.requests {
@@ -145,7 +156,7 @@ func TestListKeepsAPageCapAskedForIntegration(t *testing.T) {
 func TestListOfOnePageIntegration(t *testing.T) {
 	_, pages := pagedProjects(t, 3)
 	var out, diagnostics bytes.Buffer
-	if err := New(&out, &diagnostics).Run([]string{"kapten", "-o", "json", "projects", "list", "--rsh-no-cache", "--page-number", "2"}); err != nil {
+	if err := New(&out, &diagnostics).Run([]string{"kapten", "-o", "json", "projects", "list", "--rsh-no-cache", "--page-limit", "1", "--page-number", "2"}); err != nil {
 		t.Fatalf("list failed: %v; %s", err, &diagnostics)
 	}
 	if strings.Contains(out.String(), "project-01") || !strings.Contains(out.String(), "project-02") {
@@ -153,5 +164,23 @@ func TestListOfOnePageIntegration(t *testing.T) {
 	}
 	if got := strings.Join(pages(), ","); got != "2" {
 		t.Fatalf("pages requested = %s, want 2", got)
+	}
+}
+
+func TestListCappedByPagesNamesTheNextPageOfTheAskedSizeIntegration(t *testing.T) {
+	pagedProjects(t, 5)
+	var out, diagnostics bytes.Buffer
+	if err := New(&out, &diagnostics).Run([]string{"kapten", "projects", "list", "--rsh-no-cache", "--page-limit", "2", "--rsh-max-pages", "2", "-o", "json"}); err != nil {
+		t.Fatalf("list failed: %v; %s", err, &diagnostics)
+	}
+	var body struct {
+		Records    []any          `json:"records"`
+		Pagination map[string]any `json:"pagination"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &body); err != nil {
+		t.Fatalf("JSON output: %v; %s", err, &out)
+	}
+	if len(body.Records) != 4 || body.Pagination["next_page"] != float64(3) {
+		t.Fatalf("records = %d, next_page = %v; want 4 records and page 3 next", len(body.Records), body.Pagination["next_page"])
 	}
 }
