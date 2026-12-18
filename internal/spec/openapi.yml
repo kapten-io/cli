@@ -29,6 +29,8 @@ tags:
     description: PostgreSQL, MySQL, MongoDB and Redis databases
   - name: cache
     description: Cache management
+  - name: bucket
+    description: Object storage buckets
   - name: component
     description: Every component of an environment, and their logs
   - name: pipeline
@@ -115,8 +117,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/destroy:
     post:
-      summary: Destroy a fixed-capacity provisioned cluster
-      description: Requires cluster-delete permission and no dependent environments, components or active work. Admits durable cleanup; new dependent work remains blocked even if cleanup fails. The same key replays the original attempt. After a failed attempt's workflow closes, submit a new key to resume cleanup with the same revision and state. Retained user data, unknown dependencies, unavailable credentials and unsupported dynamic capacity block completion. History is preserved; credentials are released only after verified cleanup. Custom clusters remain externally owned and cannot use this action.
+      summary: Destroy a provisioned cluster, or remove Kapten from a connected one
+      description: Requires cluster-delete permission and no dependent environments, components or active work. Admits durable cleanup; new dependent work remains blocked even if cleanup fails. The same key replays the original attempt. After a failed attempt's workflow closes, submit a new key to resume cleanup with the same revision and state. Retained user data, unknown dependencies, unavailable credentials and unsupported dynamic capacity block completion. History is preserved; credentials are released only after verified cleanup. For a connected cluster, the cluster's agent removes the components Kapten installed; the agent, kapten-default and its volumes stay with the owner.
       operationId: destroyCluster
       x-cli-name: destroy
       tags:
@@ -210,7 +212,7 @@ paths:
   /cluster/{cluster_id}/operations/{operation_id}/repair:
     post:
       summary: Correct failed cluster creation with a new immutable revision
-      description: Requires cluster-update permission and the latest failed creation attempt with a closed workflow. Preserves the cluster, credential, account, region, state and execution versions. Configuration must change; use retry for an unchanged revision. A saved plan against existing state must pass ownership and non-destructive checks before apply. Rejected plans retain infrastructure and expose the blocking resource/action in operation failure details. Durable Custom enrollments may correct observability or replace access credentials for the same Kubernetes cluster; storage identity and capacities remain immutable. No post-success resizing or upgrades. Keys are scoped to organization, repair action and cluster; the same source and request replay, while conflicting reuse returns 409.
+      description: Requires cluster-update permission and the latest failed creation attempt with a closed workflow. Preserves the cluster, credential, account, region, state and execution versions. Configuration must change; use retry for an unchanged revision. A saved plan against existing state must pass ownership and non-destructive checks before apply. Rejected plans retain infrastructure and expose the blocking resource/action in operation failure details. A connected cluster may correct its observability settings; its Kubernetes cluster and StorageClass remain immutable. No post-success resizing or upgrades. Keys are scoped to organization, repair action and cluster; the same source and request replay, while conflicting reuse returns 409.
       operationId: repairClusterOperation
       x-cli-name: repair-operation
       tags:
@@ -612,21 +614,13 @@ paths:
         default:
           $ref: '#/components/responses/error_response'
     post:
-      summary: Enroll an existing Kubernetes cluster with durable initialization
-      description: Admits a Custom enrollment with immutable configuration, durable operations and configurable observability. Supply a self-contained base64-encoded kubeconfig. No cloud credential or Terraform state is needed. Storage must use a dynamic Retain StorageClass; omit storage_class only when there is exactly one default. Uses the single-replica profile with no high-availability guarantee.
+      summary: Connect an existing Kubernetes cluster
+      description: Creates the cluster, waiting for its agent, and returns a one-time enrollment token for the agent's installation. The token is returned only here and expires after an hour; issue another with POST /cluster/{cluster_id}/enrollment-token. Kapten installs nothing until the cluster's installation is started.
       operationId: createCluster
       x-cli-name: create
       tags:
         - clusters
         - cluster
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 128
       requestBody:
         required: true
         content:
@@ -634,12 +628,15 @@ paths:
             schema:
               $ref: '#/components/schemas/EnrollClusterInput'
       responses:
-        '202':
-          description: Durable cluster operation admitted
+        '201':
+          description: Cluster created, waiting for its agent
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/cache_control_no_store'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ClusterAdmission'
+                $ref: '#/components/schemas/ClusterEnrollment'
         default:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}:
@@ -664,7 +661,7 @@ paths:
           $ref: '#/components/responses/error_response'
     put:
       summary: Update a cluster
-      description: Renames a cluster or turns its built-in registry on or off. Use failed-operation repair to correct kubeconfig access or initialization settings.
+      description: Renames a cluster, turns its built-in registry on or off, or changes its default registry. Use failed-operation repair to correct initialization settings.
       operationId: updateCluster
       x-cli-name: update
       tags:
@@ -790,7 +787,7 @@ paths:
       - $ref: '#/components/parameters/network_id'
     patch:
       summary: Update a network
-      description: Changes the description of a managed or external network, and replaces the Envoy Service settings of a managed network. The name never changes, since it is part of the network's hostnames.
+      description: Changes the description of a managed or external network, and replaces the Envoy Service settings of a managed network, or the annotations and PROXY protocol of the public network, whose Service stays a `LOAD_BALANCER` of the cluster's default class. An external network's Gateway is the customer's and has no Service settings. The name never changes, since it is part of the network's hostnames.
       operationId: updateClusterNetwork
       x-cli-name: update-network
       tags:
@@ -824,6 +821,106 @@ paths:
           description: Network deleted
         default:
           $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/addons:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the add-ons of a cluster
+      description: 'Returns the Helm charts and manifests installed on the cluster after Kapten''s platform, in install order, with the status of their last install. Values and manifests are left out: read one add-on for them.'
+      operationId: listClusterAddons
+      x-cli-name: list-addons
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: Add-ons retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_addon_list'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Add an add-on to a cluster
+      description: Adds a Helm chart or a manifest to the cluster, installed after the other add-ons as the Helm release `addon-<name>`. The cluster reconciles to install it.
+      operationId: createClusterAddon
+      x-cli-name: create-addon
+      tags:
+        - clusters
+        - cluster
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_cluster_addon'
+      responses:
+        '201':
+          description: Add-on created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_addon'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/addons/{addon_id}:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+      - $ref: '#/components/parameters/addon_id'
+    get:
+      summary: Get an add-on
+      description: 'Returns an add-on with its values or manifest, which can hold secrets: it needs the permission to update the cluster.'
+      operationId: getClusterAddon
+      x-cli-name: get-addon
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: Add-on retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_addon'
+        default:
+          $ref: '#/components/responses/error_response'
+    patch:
+      summary: Update an add-on
+      description: Changes an add-on's chart, version, namespace, values or manifest, or moves it in the install order. The cluster reconciles to apply it.
+      operationId: updateClusterAddon
+      x-cli-name: update-addon
+      tags:
+        - clusters
+        - cluster
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_cluster_addon'
+      responses:
+        '200':
+          description: Add-on updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_addon'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete an add-on
+      description: Removes an add-on. The cluster reconciles and uninstalls its release, with the objects it created.
+      operationId: deleteClusterAddon
+      x-cli-name: delete-addon
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '204':
+          description: Add-on deleted
+        default:
+          $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/registry:
     parameters:
       - $ref: '#/components/parameters/cluster_id'
@@ -842,6 +939,142 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/cluster_registry_health'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/object-store:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: Get the cluster object store health
+      description: Reads from the cluster whether the object store that holds its buckets serves, and how full its volume is.
+      operationId: getClusterObjectStoreHealth
+      x-cli-name: object-store-health
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: Object store health read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_object_store_health'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/discovery:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: Get the cluster's discovery
+      description: What the cluster's agent last found in the cluster, and the checks Kapten derives from it before installing anything there.
+      operationId: getClusterDiscovery
+      x-cli-name: discovery
+      tags:
+        - cluster
+      responses:
+        '200':
+          description: The last discovery
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_discovery'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Run the cluster's discovery again
+      description: 'Asks the cluster''s agent to read the cluster again. The discovery runs in the background: its status is `running` until the new report arrives. Refused with 409 until the agent has connected.'
+      operationId: runClusterDiscovery
+      x-cli-name: discover
+      tags:
+        - cluster
+      responses:
+        '202':
+          description: Discovery started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_discovery'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/pools:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the cluster's node pools
+      description: 'The pools that components and builds of the cluster can select. A connected cluster''s pools come from its last discovery, from its ready, schedulable Linux amd64 and arm64 nodes: nodes labelled `kapten.sh.node-restriction.kubernetes.io/pool` form that pool, the other untainted nodes form one pool per architecture, `linux-amd64` and `linux-arm64`. These two names only ever name unlabelled nodes. Run the discovery again to see nodes added since. A created cluster''s pools are its configured workload pools.'
+      operationId: listClusterPools
+      x-cli-name: list-pools
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: The cluster's pools
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - pools
+                properties:
+                  pools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/cluster_pool'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/install:
+    post:
+      summary: Install Kapten's platform in a connected cluster
+      description: 'Requires cluster-update permission. Admits the durable install of a connected cluster whose agent has registered and whose last discovery has no failed check. Every step runs on the agent, inside the cluster: Kapten''s namespaces, the kapten-default StorageClass copied from the chosen StorageClass with the Retain policy, the observability stack, the platform add-ons and the readiness checks. Refused with 409 before the agent connects, while a check fails, or once the cluster was installed: retry or repair a failed install instead. The same key and request replay; conflicting reuse returns 409.'
+      operationId: installCluster
+      x-cli-name: install
+      tags:
+        - cluster
+      parameters:
+        - $ref: '#/components/parameters/cluster_id'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallClusterInput'
+      responses:
+        '202':
+          description: Install admitted; poll its durable operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterAdmission'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/enrollment-token:
+    post:
+      summary: Issue an enrollment token for a cluster's agent
+      description: Requires cluster-update permission. Returns a new one-time token for installing the agent in an existing cluster, and revokes the cluster's unused tokens. The token is returned only here and expires after an hour. Refused for clusters Kapten provisions.
+      operationId: createClusterEnrollmentToken
+      x-cli-name: create-enrollment-token
+      tags:
+        - cluster
+      parameters:
+        - $ref: '#/components/parameters/cluster_id'
+      responses:
+        '201':
+          description: Token issued
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/cache_control_no_store'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterEnrollmentToken'
         default:
           $ref: '#/components/responses/error_response'
   /container-registry:
@@ -1051,7 +1284,7 @@ paths:
           $ref: '#/components/responses/error_response'
     delete:
       summary: Delete a project
-      description: Deletes a project.
+      description: Deletes a project. A project that still has environments cannot be deleted and returns 409; delete its environments first. This cannot be undone.
       operationId: deleteProject
       x-cli-name: delete
       tags:
@@ -1069,8 +1302,9 @@ paths:
       summary: List project variables
       description: Returns the variables set on the project, a page at a time.
       operationId: listProjectVariables
-      x-cli-ignore: true
+      x-cli-name: list-project
       tags:
+        - variables
         - Project Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1096,8 +1330,9 @@ paths:
       summary: Create a project variable
       description: Sets a variable on the project, as a key-value pair or a file.
       operationId: createProjectVariable
-      x-cli-ignore: true
+      x-cli-name: create-project
       tags:
+        - variables
         - Project Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1121,8 +1356,9 @@ paths:
       summary: Delete a project variable
       description: Deletes a variable from the project.
       operationId: deleteProjectVariable
-      x-cli-ignore: true
+      x-cli-name: delete-project
       tags:
+        - variables
         - Project Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1136,8 +1372,9 @@ paths:
       summary: Update a project variable
       description: Updates a variable's key, value or type.
       operationId: updateProjectVariable
-      x-cli-ignore: true
+      x-cli-name: update-project
       tags:
+        - variables
         - Project Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1162,8 +1399,9 @@ paths:
       summary: List project secrets
       description: Returns the secrets set on the project, a page at a time.
       operationId: listProjectSecrets
-      x-cli-ignore: true
+      x-cli-name: list-project
       tags:
+        - secrets
         - Project Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1189,8 +1427,9 @@ paths:
       summary: Create a project secret
       description: Sets a secret on the project, as a key-value pair or a file.
       operationId: createProjectSecret
-      x-cli-ignore: true
+      x-cli-name: create-project
       tags:
+        - secrets
         - Project Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1214,8 +1453,9 @@ paths:
       summary: Delete a project secret
       description: Deletes a secret from the project.
       operationId: deleteProjectSecret
-      x-cli-ignore: true
+      x-cli-name: delete-project
       tags:
+        - secrets
         - Project Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1229,8 +1469,9 @@ paths:
       summary: Update a project secret
       description: Updates a secret's key, value or type.
       operationId: updateProjectSecret
-      x-cli-ignore: true
+      x-cli-name: update-project
       tags:
+        - secrets
         - Project Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1354,7 +1595,7 @@ paths:
           $ref: '#/components/responses/error_response'
     delete:
       summary: Delete an environment
-      description: Deletes an environment, with its variables and secrets. This cannot be undone.
+      description: Deletes an environment, with its variables and secrets, and removes what is left of it from its cluster. An environment that still has applications, jobs, databases or caches cannot be deleted and returns 409; delete them first. This cannot be undone.
       operationId: deleteEnvironment
       x-cli-name: delete
       tags:
@@ -1399,8 +1640,9 @@ paths:
       summary: List environment secrets
       description: Returns the secrets set on the environment, a page at a time.
       operationId: listEnvironmentSecrets
-      x-cli-ignore: true
+      x-cli-name: list-environment
       tags:
+        - secrets
         - Environment Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1428,8 +1670,9 @@ paths:
       summary: Create an environment secret
       description: Sets a secret on the environment, as a key-value pair or a file.
       operationId: createEnvironmentSecret
-      x-cli-ignore: true
+      x-cli-name: create-environment
       tags:
+        - secrets
         - Environment Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1454,8 +1697,9 @@ paths:
       summary: Delete an environment secret
       description: Deletes a secret from the environment.
       operationId: deleteEnvironmentSecret
-      x-cli-ignore: true
+      x-cli-name: delete-environment
       tags:
+        - secrets
         - Environment Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1470,8 +1714,9 @@ paths:
       summary: Update an environment secret
       description: Updates a secret's key, value or type.
       operationId: updateEnvironmentSecret
-      x-cli-ignore: true
+      x-cli-name: update-environment
       tags:
+        - secrets
         - Environment Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1497,8 +1742,9 @@ paths:
       summary: List environment variables
       description: Returns the variables set on the environment, a page at a time.
       operationId: listEnvironmentVariables
-      x-cli-ignore: true
+      x-cli-name: list-environment
       tags:
+        - variables
         - Environment Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1526,8 +1772,9 @@ paths:
       summary: Create an environment variable
       description: Sets a variable on the environment, as a key-value pair or a file.
       operationId: createEnvironmentVariable
-      x-cli-ignore: true
+      x-cli-name: create-environment
       tags:
+        - variables
         - Environment Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1552,8 +1799,9 @@ paths:
       summary: Delete an environment variable
       description: Deletes a variable from the environment.
       operationId: deleteEnvironmentVariable
-      x-cli-ignore: true
+      x-cli-name: delete-environment
       tags:
+        - variables
         - Environment Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1568,8 +1816,9 @@ paths:
       summary: Update an environment variable
       description: Updates a variable's key, value or type.
       operationId: updateEnvironmentVariable
-      x-cli-ignore: true
+      x-cli-name: update-environment
       tags:
+        - variables
         - Environment Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1595,8 +1844,9 @@ paths:
       summary: List component variables
       description: Returns the variables set on the component, a page at a time.
       operationId: listComponentVariables
-      x-cli-ignore: true
+      x-cli-name: list-component
       tags:
+        - variables
         - Component Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1626,8 +1876,9 @@ paths:
       summary: Create a component variable
       description: Sets a variable on the component, as a key-value pair or a file.
       operationId: createComponentVariable
-      x-cli-ignore: true
+      x-cli-name: create-component
       tags:
+        - variables
         - Component Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1652,8 +1903,9 @@ paths:
       summary: Delete a component variable
       description: Deletes a variable from the component.
       operationId: deleteComponentVariable
-      x-cli-ignore: true
+      x-cli-name: delete-component
       tags:
+        - variables
         - Component Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1670,8 +1922,9 @@ paths:
       summary: Update a component variable
       description: Updates a variable's key, value or type.
       operationId: updateComponentVariable
-      x-cli-ignore: true
+      x-cli-name: update-component
       tags:
+        - variables
         - Component Variables
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1699,8 +1952,9 @@ paths:
       summary: List component secrets
       description: Returns the secrets set on the component, a page at a time.
       operationId: listComponentSecrets
-      x-cli-ignore: true
+      x-cli-name: list-component
       tags:
+        - secrets
         - Component Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1730,8 +1984,9 @@ paths:
       summary: Create a component secret
       description: Sets a secret on the component, as a key-value pair or a file.
       operationId: createComponentSecret
-      x-cli-ignore: true
+      x-cli-name: create-component
       tags:
+        - secrets
         - Component Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1756,8 +2011,9 @@ paths:
       summary: Delete a component secret
       description: Deletes a secret from the component.
       operationId: deleteComponentSecret
-      x-cli-ignore: true
+      x-cli-name: delete-component
       tags:
+        - secrets
         - Component Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1774,8 +2030,9 @@ paths:
       summary: Update a component secret
       description: Updates a secret's key, value or type.
       operationId: updateComponentSecret
-      x-cli-ignore: true
+      x-cli-name: update-component
       tags:
+        - secrets
         - Component Secret
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -2375,6 +2632,23 @@ paths:
                 $ref: '#/components/schemas/job'
         default:
           $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete a job
+      description: Deletes a job, then removes it from its cluster once its runs in progress end. This cannot be undone.
+      operationId: deleteJob
+      x-cli-name: delete
+      tags:
+        - jobs
+        - job
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/job_id'
+      responses:
+        '204':
+          description: Job deleted
+        default:
+          $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/application:
     post:
       summary: Create an application
@@ -2449,6 +2723,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/application'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete an application
+      description: Deletes an application and its custom domains, then removes it from its cluster once its runs in progress end. Its images and build cache in the cluster's own registry are deleted; images in organization registries stay. This cannot be undone.
+      operationId: deleteApplication
+      x-cli-name: delete
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      responses:
+        '204':
+          description: Application deleted
         default:
           $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/database/postgresql:
@@ -3005,6 +3296,372 @@ paths:
                 $ref: '#/components/schemas/component_run_logs_response'
         default:
           $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket:
+    post:
+      summary: Create a bucket
+      description: Creates a private bucket. It lives in Amazon S3 on a cluster Kapten created on AWS, and in the cluster's own object store otherwise. A setting the cluster's storage does not support returns 422.
+      operationId: createBucket
+      x-cli-name: create
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_bucket'
+      responses:
+        '200':
+          description: Bucket created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/capabilities:
+    get:
+      summary: List bucket settings
+      description: Returns where the environment's buckets live and the settings they support.
+      operationId: getBucketCapabilities
+      x-cli-name: capabilities
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+      responses:
+        '200':
+          description: Bucket capabilities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket_capabilities'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}:
+    get:
+      summary: Get a bucket
+      operationId: getBucket
+      x-cli-name: get
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      responses:
+        '200':
+          description: Bucket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket'
+        default:
+          $ref: '#/components/responses/error_response'
+    patch:
+      summary: Update a bucket
+      description: Changes a bucket's name, description or settings. Omitted fields keep their value. Deploy the bucket to apply the change.
+      operationId: updateBucket
+      x-cli-name: update
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_bucket'
+      responses:
+        '200':
+          description: Bucket updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete a bucket
+      description: Deletes a bucket with every object in it, its keys and its variables. This cannot be undone.
+      operationId: deleteBucket
+      x-cli-name: delete
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      responses:
+        '204':
+          description: Bucket deleted
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/deploy:
+    post:
+      summary: Deploy a bucket
+      description: Triggers a deployment for the specified bucket.
+      operationId: deployBucket
+      x-cli-name: deploy
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      responses:
+        '200':
+          description: Bucket deployment run queued successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/runs:
+    get:
+      summary: List bucket runs
+      description: Fetches a paginated component-run history for the specified bucket.
+      operationId: listBucketRuns
+      x-cli-name: list-runs
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+        - $ref: '#/components/parameters/component_run_action'
+        - $ref: '#/components/parameters/component_run_trigger'
+        - $ref: '#/components/parameters/component_run_status'
+        - $ref: '#/components/parameters/component_run_created_after'
+        - $ref: '#/components/parameters/component_run_created_before'
+        - $ref: '#/components/parameters/pagination_limit'
+        - $ref: '#/components/parameters/pagination_number'
+      responses:
+        '200':
+          description: Bucket runs retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/paginated_response'
+                  - type: object
+                    properties:
+                      records:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/component_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/usage:
+    get:
+      summary: Get bucket usage
+      description: Reads from the cluster how many bytes and objects the bucket holds, as its backend last counted them.
+      operationId: getBucketUsage
+      x-cli-name: usage
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      responses:
+        '200':
+          description: Bucket usage read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket_usage'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/domains:
+    get:
+      summary: List the custom domains of a bucket
+      description: 'Returns the bucket''s custom domains and the DNS record each one needs: a CNAME to the bucket''s cluster.'
+      operationId: listBucketDomains
+      x-cli-name: get-domains
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      responses:
+        '200':
+          description: Custom domains retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket_domain_list'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Add a custom domain to a bucket
+      description: Adds a custom domain to a public bucket of the cluster's object store, where the `custom_domains` setting is supported. Kapten looks for its DNS record, a CNAME to the bucket's cluster, and verifies the domain once the record exists. The bucket serves anonymous reads of its public objects on a verified domain over HTTPS, at the object's key, from its next deployment. Apex and wildcard domains are not supported.
+      operationId: addBucketDomain
+      x-cli-name: add-domain
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/add_bucket_domain'
+      responses:
+        '201':
+          description: Custom domain added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket_domain'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/domains/{domain_id}:
+    delete:
+      summary: Remove a custom domain from a bucket
+      description: Removes a custom domain. The bucket stops serving it at its next deployment.
+      operationId: removeBucketDomain
+      x-cli-name: remove-domain
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+        - $ref: '#/components/parameters/domain_id'
+      responses:
+        '204':
+          description: Custom domain removed
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/domains/{domain_id}/verify:
+    post:
+      summary: Verify a bucket's custom domain again
+      description: Looks for the DNS record of a domain that is not verified yet, starting the checks over. Use it once the record exists to verify the domain without waiting for the next check.
+      operationId: verifyBucketDomain
+      x-cli-name: verify-domain
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+        - $ref: '#/components/parameters/domain_id'
+      responses:
+        '200':
+          description: Verification started over
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/bucket_domain'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/runs/{component_run_id}:
+    get:
+      summary: Get bucket run
+      description: Fetches a component run for the specified bucket.
+      operationId: getBucketRun
+      x-cli-name: get-run
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+        - $ref: '#/components/parameters/component_run_id'
+      responses:
+        '200':
+          description: Bucket run retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}/runs/{component_run_id}/logs:
+    post:
+      summary: Query bucket run logs
+      description: |
+        Queries run-scoped Component Run control-plane and Agent logs for the specified bucket through the connected cluster agent.
+
+        Component Run Logs explain control-plane and agent execution lifecycle events for one Component Run. They are not access logs of the bucket.
+
+        When `from` or `to` is omitted, Kapten derives a default time window from the Component Run timestamps. The logs are read from the configured log backend and follow log backend retention. No backfill is performed, so old runs created before run-scoped instrumentation may return an empty successful response.
+      operationId: queryBucketRunLogs
+      x-cli-name: query-run-logs
+      tags:
+        - buckets
+        - bucket
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/bucket_id'
+        - $ref: '#/components/parameters/component_run_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/component_run_logs_request'
+            examples:
+              timelineView:
+                summary: Timeline only
+                value:
+                  view: timeline
+                  limit: 200
+                  source:
+                    - control_plane
+                    - agent
+              rawView:
+                summary: Raw run-scoped records only
+                value:
+                  view: raw
+                  levels:
+                    - info
+                    - warn
+                    - error
+                  text: helm
+              bothView:
+                summary: Timeline and raw records
+                value:
+                  view: both
+                  from: '2026-07-03T10:00:00Z'
+                  to: '2026-07-03T10:30:00Z'
+                  limit: 500
+      responses:
+        '200':
+          description: Bucket run logs retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_run_logs_response'
+        default:
+          $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/cache:
     post:
       summary: Create a cache
@@ -3487,6 +4144,7 @@ paths:
         - $ref: '#/components/parameters/project_id'
         - $ref: '#/components/parameters/environment_id'
         - $ref: '#/components/parameters/application_id'
+        - $ref: '#/components/parameters/build_cache'
       responses:
         '200':
           description: Application deployment run created successfully
@@ -3501,7 +4159,7 @@ paths:
       summary: List the custom domains of an application
       description: 'Returns the application''s custom domains and the DNS record each one needs: a CNAME to the application''s cluster.'
       operationId: listApplicationDomains
-      x-cli-name: list-domains
+      x-cli-name: get-domains
       tags:
         - applications
         - application
@@ -3585,6 +4243,341 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/application_domain'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security:
+    get:
+      summary: Get the access rules and rate limits of an application
+      description: Returns the address rules and rate limits that protect every served port of the application.
+      operationId: getApplicationSecurity
+      x-cli-name: get-security
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      responses:
+        '200':
+          description: Security settings retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/application_security'
+        default:
+          $ref: '#/components/responses/error_response'
+    put:
+      summary: Replace the access rules and rate limits of an application
+      description: Replaces the application's address rules and rate limits. The cluster applies them within a minute, without a deployment, to every served port of the application. Empty settings remove them. Settings are refused with 409 while a port is served on an external network whose Gateway Kapten does not run, since that Gateway would not apply them.
+      operationId: updateApplicationSecurity
+      x-cli-name: update-security
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_application_security'
+      responses:
+        '200':
+          description: Security settings saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/application_security'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/password:
+    post:
+      summary: Set a password on an application
+      description: 'Generates a password that visitors must give, with the username, to reach every served port of the application, and replaces the one it has. The password is returned this once: Kapten keeps only its hash. The cluster applies it within a minute, without a deployment. Refused with 409 while a port is served on an external network whose Gateway Kapten does not run.'
+      operationId: setApplicationPassword
+      x-cli-name: set-password
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/set_application_password'
+      responses:
+        '201':
+          description: Password generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/application_password'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Remove the password of an application
+      description: Lets visitors reach the application without a password again.
+      operationId: removeApplicationPassword
+      x-cli-name: remove-password
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      responses:
+        '204':
+          description: Password removed
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall:
+    put:
+      summary: Turn on or change the firewall of an application
+      description: Sets the settings of the application's web application firewall, which inspects every request to its served ports. The cluster starts it within a minute, without a deployment; a change to a running firewall reaches its replicas within two minutes, once Kubernetes refreshes their configuration file.
+      operationId: updateApplicationFirewall
+      x-cli-name: update-firewall
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_application_firewall'
+      responses:
+        '200':
+          description: Firewall settings saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/application_security'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Turn off the firewall of an application
+      description: Stops inspecting the application's requests and removes its firewall.
+      operationId: removeApplicationFirewall
+      x-cli-name: remove-firewall
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      responses:
+        '204':
+          description: Firewall turned off
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/stats:
+    get:
+      summary: Get the firewall numbers of an application
+      description: Returns what the application's firewall inspected, blocked and would have blocked over a range, by rule family and per hour, and the time it adds to a request. Read on demand from the cluster's metrics through Kapten's agent.
+      operationId: getApplicationFirewallStats
+      x-cli-name: firewall-stats
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+        - $ref: '#/components/parameters/firewall_range'
+      responses:
+        '200':
+          description: Firewall numbers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_stats'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/events:
+    get:
+      summary: List the firewall events of an application
+      description: Returns the latest requests the application's firewall flagged, blocked or rejected for a ban, read on demand from the cluster's logs through Kapten's agent.
+      operationId: listApplicationFirewallEvents
+      x-cli-name: firewall-events
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+        - $ref: '#/components/parameters/firewall_range'
+        - name: action
+          in: query
+          required: false
+          description: Keep one action.
+          schema:
+            type: string
+            enum:
+              - flagged
+              - would_block
+              - blocked
+              - banned
+        - name: text
+          in: query
+          required: false
+          description: Keep events that mention this text, such as a path or an address, ignoring case.
+          schema:
+            type: string
+            maxLength: 200
+        - name: limit
+          in: query
+          required: false
+          description: The most events returned, 100 by default.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Firewall events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_events_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/visitors:
+    get:
+      summary: List the visitors the firewall of an application flagged
+      description: 'Returns the client addresses with the most flagged requests, and marks those worth reviewing: perhaps users the firewall wrongly flags.'
+      operationId: listApplicationFirewallVisitors
+      x-cli-name: firewall-visitors
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+        - $ref: '#/components/parameters/firewall_range'
+      responses:
+        '200':
+          description: Flagged visitors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_visitors_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/exception-impact:
+    post:
+      summary: Measure what a firewall exception would let through
+      description: Counts the requests, and their visitors, that a draft exception would have let through over the last 7 days, before it is saved.
+      operationId: measureApplicationFirewallException
+      x-cli-name: firewall-exception-impact
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/application_firewall_exception'
+      responses:
+        '200':
+          description: The exception's impact
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_exception_impact'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/bans:
+    get:
+      summary: List the addresses the firewall of an application bans
+      description: Returns the client addresses banned now, automatically after too many blocked requests or by hand. An automatic ban is listed once a replica of the firewall gave it, within a minute.
+      operationId: listApplicationFirewallBans
+      x-cli-name: firewall-bans
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      responses:
+        '200':
+          description: Banned addresses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_bans_response'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Ban a client address from an application
+      description: Rejects every request from the address until the ban ends or is lifted, in monitor mode too. The firewall applies it within two minutes. Banning an address again replaces its ban.
+      operationId: banApplicationAddress
+      x-cli-name: ban
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ban_address'
+      responses:
+        '201':
+          description: Address banned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/firewall_ban'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/application/{application_id}/security/firewall/bans/{address}:
+    delete:
+      summary: Lift the bans of a client address
+      description: Ends the address's manual ban and the automatic bans the firewall gave it so far. The firewall lets it back in within two minutes, and bans it again after new blocked requests.
+      operationId: liftApplicationBan
+      x-cli-name: lift-ban
+      tags:
+        - applications
+        - application
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/application_id'
+        - name: address
+          in: path
+          required: true
+          description: The banned client IP address.
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Bans lifted
         default:
           $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/application/{application_id}/runs:
@@ -3724,6 +4717,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/cache_control_no_store'
+            Set-Cookie:
+              $ref: '#/components/headers/set_cookie_github_setup'
           content:
             application/json:
               schema:
@@ -3733,13 +4728,14 @@ paths:
   /integration/github/setup-return:
     get:
       summary: Return from GitHub App setup
-      description: Where GitHub sends the browser back after the app is installed. Completes the setup like completeGitHubSetup, then redirects to the console. On failure, it redirects to the console's GitHub settings with a `github_setup_error` code instead of returning an error.
+      description: Where GitHub sends the browser back after the app is installed. Records the installation, then redirects to GitHub to authorize the user, which proves that the user can access it; an approval request or a cancelled setup redirects to the console. On failure, it redirects to the console's GitHub settings with a `github_setup_error` code instead of returning an error.
       operationId: returnFromGitHubSetup
       x-cli-ignore: true
       tags:
         - github
       security: []
       parameters:
+        - $ref: '#/components/parameters/github_setup_binding'
         - name: state
           in: query
           schema:
@@ -3754,59 +4750,51 @@ paths:
             type: string
       responses:
         '303':
+          description: Redirect to GitHub user authorization or to the console
+          headers:
+            Location:
+              $ref: '#/components/headers/location'
+            Cache-Control:
+              $ref: '#/components/headers/cache_control_no_store'
+  /integration/github/oauth-callback:
+    get:
+      summary: Return from GitHub user authorization
+      description: Where GitHub sends the browser back after the user authorizes the app. Connects the installation recorded at setup only if this user can access it on GitHub, then redirects to the console. On failure, it redirects to the console's GitHub settings with a `github_setup_error` code instead of returning an error.
+      operationId: returnFromGitHubAuthorization
+      x-cli-ignore: true
+      tags:
+        - github
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/github_setup_binding'
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          schema:
+            type: string
+        - name: error_uri
+          in: query
+          schema:
+            type: string
+      responses:
+        '303':
           description: Redirect to the console
           headers:
             Location:
               $ref: '#/components/headers/location'
             Cache-Control:
               $ref: '#/components/headers/cache_control_no_store'
-    post:
-      summary: Complete GitHub App setup
-      description: Completes a GitHub App installation started with createGitHubConnectionSession, from the setup state GitHub returned.
-      operationId: completeGitHubSetup
-      x-cli-ignore: true
-      tags:
-        - github
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/github_setup_return_request'
-      responses:
-        '200':
-          description: GitHub setup reached a terminal outcome
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/cache_control_no_store'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/github_setup_result'
-        '400':
-          $ref: '#/components/responses/error_response'
-        '401':
-          $ref: '#/components/responses/error_response'
-        '409':
-          $ref: '#/components/responses/error_response'
-        '410':
-          $ref: '#/components/responses/error_response'
-        '500':
-          $ref: '#/components/responses/error_response'
-        '503':
-          description: GitHub is temporarily unavailable while verifying the installation
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/cache_control_no_store'
-            Retry-After:
-              $ref: '#/components/headers/retry_after'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/error'
-        default:
-          $ref: '#/components/responses/error_response'
   /integration/github/installations:
     get:
       summary: List GitHub installations
@@ -4078,6 +5066,13 @@ components:
       description: Unique identifier of the cache.
       schema:
         $ref: '#/components/schemas/uuid'
+    bucket_id:
+      name: bucket_id
+      in: path
+      required: true
+      description: Unique identifier of the bucket.
+      schema:
+        $ref: '#/components/schemas/uuid'
     application_id:
       name: application_id
       in: path
@@ -4264,6 +5259,13 @@ components:
         minimum: 1
         maximum: 100
         default: 50
+    addon_id:
+      name: addon_id
+      in: path
+      required: true
+      description: The unique identifier of the cluster add-on
+      schema:
+        $ref: '#/components/schemas/uuid'
     metrics_range:
       name: range
       in: query
@@ -4278,6 +5280,30 @@ components:
       description: The unique identifier for the job
       schema:
         $ref: '#/components/schemas/uuid'
+    build_cache:
+      name: build_cache
+      in: query
+      description: Whether the build reuses the layers of the application's previous build. With false, the build starts from nothing and then stores its own layers as the cache; if storing them fails, the deploy still succeeds and the previous cache stays. Applies to applications built from GitHub.
+      required: false
+      schema:
+        type: boolean
+        default: true
+    firewall_range:
+      name: range
+      in: query
+      required: false
+      description: The time range, ending now. `24h` by default.
+      schema:
+        type: string
+        enum:
+          - 24h
+          - 7d
+    github_setup_binding:
+      name: kapten_github_setup
+      in: cookie
+      description: Browser binding set when the GitHub setup started.
+      schema:
+        type: string
     github_installation_id:
       name: installation_id
       in: path
@@ -4328,6 +5354,11 @@ components:
         - domain
         - gateway_addresses
         - builtin_registry
+        - default_registry
+        - agent_connected_at
+        - agent_auto_upgrade
+        - default_pool
+        - build_pool
       properties:
         revision:
           $ref: '#/components/schemas/ClusterRevision'
@@ -4346,6 +5377,19 @@ components:
         builtin_registry:
           type: boolean
           description: Whether the cluster runs its built-in container registry, which receives the images built from GitHub sources. On by default.
+        default_registry:
+          $ref: '#/components/schemas/cluster_default_registry'
+        agent_auto_upgrade:
+          type: boolean
+          description: Whether Kapten upgrades the cluster's agent to the version of the Engine at the start of each reconcile. On by default.
+        default_pool:
+          type: string
+          nullable: true
+          description: The node pool components run on when they choose none. Null on a connected cluster lets them run on any schedulable node; a created cluster's default pool is in its revision.
+        build_pool:
+          type: string
+          nullable: true
+          description: The node pool builds run on when their source chooses none. Null lets them run on any workload node.
         created_at:
           type: string
           format: date-time
@@ -4373,7 +5417,13 @@ components:
           items:
             type: string
           description: The public addresses of the cluster's shared gateway, as last reported by the agent. Empty until the gateway gets a public address.
+        agent_connected_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the agent installed with an enrollment token last registered the cluster. Null until it does.
       example:
+        agent_connected_at: null
         backup_destination: null
         cloud_provider: aws
         created_at: '2025-06-10T22:16:02Z'
@@ -4386,6 +5436,11 @@ components:
         organization_id: 7a60f26d-0106-02f5-ccf5-98b7c4cdc513
         state: INITIALIZED
         builtin_registry: true
+        agent_auto_upgrade: true
+        default_pool: null
+        build_pool: null
+        default_registry:
+          type: builtin
         update_at: '2025-06-10T22:16:02Z'
     cluster_state:
       type: string
@@ -4424,6 +5479,182 @@ components:
         reason:
           type: string
           description: Why the registry is not ready, when it is not.
+    cluster_object_store_health:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - READY
+            - NOT_READY
+            - NOT_INSTALLED
+            - UNKNOWN
+          description: NOT_INSTALLED until a bucket is deployed on the cluster, and on clusters whose buckets live in a cloud service; UNKNOWN when the cluster could not be reached.
+        reason:
+          type: string
+          description: Why the object store is not ready, when it is not.
+        used_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Bytes used on the object store's volume, when ready.
+        total_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the object store's volume, when ready.
+    cluster_discovery:
+      type: object
+      description: What the cluster's agent found, as capabilities, and the checks that must pass before Kapten installs anything in the cluster.
+      required:
+        - status
+        - checks
+        - storage_classes
+        - gateway_classes
+      properties:
+        status:
+          type: string
+          enum:
+            - not_started
+            - running
+            - completed
+            - failed
+          description: '`running` while a requested discovery has not finished; `failed` when the last one did not get an answer from the agent, in which case the previous report, if any, is still shown.'
+        error:
+          type: string
+          nullable: true
+          description: Why the last discovery failed.
+        requested_at:
+          type: string
+          format: date-time
+          nullable: true
+        discovered_at:
+          type: string
+          format: date-time
+          nullable: true
+        kubernetes_version:
+          type: string
+          nullable: true
+        node_count:
+          type: integer
+          nullable: true
+        passed:
+          type: boolean
+          nullable: true
+          description: Whether no check failed. Null until a report arrives.
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_discovery_check'
+        storage_classes:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_storage_class_option'
+        recommended_storage_class:
+          type: string
+          nullable: true
+          description: The StorageClass Kapten proposes to copy into kapten-default.
+        public_access:
+          type: string
+          enum:
+            - load_balancer
+            - none
+          nullable: true
+          description: How Kapten proposes to serve applications on the Internet.
+        gateway_api_installed:
+          type: boolean
+          nullable: true
+          description: Whether the cluster already has the Gateway API CRDs Kapten uses, served at v1. Null when the agent could not read it.
+        gateway_classes:
+          type: array
+          items:
+            type: string
+          description: GatewayClasses of other controllers private networks can attach to.
+    cluster_pool:
+      type: object
+      required:
+        - name
+        - architectures
+        - nodes
+        - implicit
+      properties:
+        name:
+          type: string
+          description: The pool's name, which components and builds select.
+        architectures:
+          type: array
+          items:
+            type: string
+            enum:
+              - amd64
+              - arm64
+          description: The architectures of the pool's nodes. More than one means builds for it target each of them.
+        nodes:
+          type: integer
+          description: The pool's nodes at the last discovery of a connected cluster; 0 for a created cluster's pools, which scale.
+        implicit:
+          type: boolean
+          description: Whether the pool groups a connected cluster's unlabelled nodes of one architecture.
+    cluster_discovery_check:
+      type: object
+      required:
+        - id
+        - title
+        - status
+        - found
+        - why
+      properties:
+        id:
+          type: string
+          description: 'Stable identifier: permissions, kubernetes_version, nodes, capacity, storage, existing_installations, gateway_api, load_balancer, network_policies, metrics_server or access.'
+        title:
+          type: string
+        status:
+          type: string
+          enum:
+            - passed
+            - warning
+            - failed
+        found:
+          type: string
+          description: What Kapten found.
+        why:
+          type: string
+          description: Why it matters.
+        fix:
+          type: string
+          nullable: true
+          description: How to fix it, when the check did not pass.
+    cluster_storage_class_option:
+      type: object
+      required:
+        - name
+        - default
+        - dynamic
+        - volume_binding_mode
+        - allow_volume_expansion
+        - reclaim_policy
+        - topology_restricted
+      properties:
+        name:
+          type: string
+        default:
+          type: boolean
+          description: Whether it is the cluster's default StorageClass.
+        dynamic:
+          type: boolean
+          description: Whether it creates volumes on demand. Only dynamic classes can be chosen.
+        volume_binding_mode:
+          type: string
+        allow_volume_expansion:
+          type: boolean
+        reclaim_policy:
+          type: string
+        topology_restricted:
+          type: boolean
+          description: Whether it provisions volumes on some nodes only.
     create_cluster_dto:
       $ref: '#/components/schemas/EnrollClusterInput'
     update_cluster_dto:
@@ -4437,7 +5668,20 @@ components:
           description: The name of the cluster.
         builtin_registry:
           type: boolean
-          description: Turns the cluster's built-in container registry on or off, which reconciles the cluster. Turning it off is refused while applications of the cluster use it, and keeps its stored images for when it is turned on again. The change is refused while another operation of the cluster is in progress.
+          description: Turns the cluster's built-in container registry on or off, which reconciles the cluster. Turning it off is refused while it is the cluster's default registry or applications of the cluster use it, and keeps its stored images for when it is turned on again. The change is refused while another operation of the cluster is in progress.
+        default_registry:
+          $ref: '#/components/schemas/cluster_default_registry_input'
+        agent_auto_upgrade:
+          type: boolean
+          description: Turns the automatic upgrade of the cluster's agent on or off. It takes effect at the next reconcile.
+        default_pool:
+          type: string
+          maxLength: 63
+          description: 'Sets the pool components run on when they choose none, one of the cluster''s pools; an empty string removes it. Only for a connected cluster: a created cluster''s default pool is part of its configuration.'
+        build_pool:
+          type: string
+          maxLength: 63
+          description: Sets the pool builds run on when their source chooses none, one of the cluster's pools; an empty string removes it.
       example:
         name: my-production-cluster
     cluster_backup_destination:
@@ -4537,6 +5781,7 @@ components:
         - service_type
         - load_balancer_class
         - annotations
+        - proxy_protocol
         - addresses
         - status
         - status_reason
@@ -4569,7 +5814,10 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: The Envoy Service's annotations, for a managed network.
+          description: The Envoy Service's annotations, for the public or a managed network.
+        proxy_protocol:
+          type: boolean
+          description: Whether the Gateway requires a PROXY protocol header on every connection, which carries the client address through a load balancer that proxies TCP connections.
         addresses:
           type: array
           items:
@@ -4633,7 +5881,7 @@ components:
         - UNAVAILABLE
     cluster_network_service:
       type: object
-      description: The Envoy Service in front of a managed network's Gateway.
+      description: The Envoy Service in front of a managed or the public network's Gateway.
       properties:
         service_type:
           $ref: '#/components/schemas/cluster_network_service_type'
@@ -4648,6 +5896,9 @@ components:
             type: string
             maxLength: 4096
           description: 'Annotations of the Service, such as `netbird.io/expose: "true"` or a cloud provider''s internal load balancer annotation.'
+        proxy_protocol:
+          type: boolean
+          description: 'Makes the Gateway require a PROXY protocol header (v1 or v2) on every connection, so it sees the client address through a load balancer that proxies TCP connections. Turn it on together with the load balancer''s own PROXY protocol setting, usually an annotation: a Gateway that requires the header refuses connections without it. Only with the `LOAD_BALANCER` type.'
     cluster_network_service_type:
       type: string
       description: 'The type of the Envoy Service: `LOAD_BALANCER` asks the cluster for a load balancer, the default one or the one named by `load_balancer_class`; `CLUSTER_IP` keeps the Service inside the cluster, for an operator that exposes it, such as NetBird''s. A managed network created without it gets `LOAD_BALANCER`.'
@@ -5081,6 +6332,11 @@ components:
           description: Container registry type.
         configuration:
           $ref: '#/components/schemas/container_registry_configuration'
+        cluster_id:
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+          nullable: true
+          description: The cluster that owns the registry. Only its applications build to it, and the registry, with its images, goes away with the cluster. Absent for the organization's registries.
         created_at:
           type: string
           format: date-time
@@ -5116,6 +6372,10 @@ components:
         role_arn:
           type: string
           description: Optional AWS IAM role ARN for ECR access.
+        cloud_credential_id:
+          type: string
+          format: uuid
+          description: Organization cloud account that signs ECR calls, when the registry uses one.
     create_container_registry:
       oneOf:
         - $ref: '#/components/schemas/create_standard_container_registry'
@@ -5207,66 +6467,6 @@ components:
         expires_at:
           type: string
           format: date-time
-    github_setup_return_request:
-      type: object
-      additionalProperties: false
-      required:
-        - state
-      properties:
-        state:
-          type: string
-          minLength: 8
-          maxLength: 128
-          pattern: ^[A-Za-z0-9_-]+$
-        installation_id:
-          type: string
-          nullable: true
-          pattern: ^[1-9][0-9]*$
-        setup_action:
-          type: string
-          nullable: true
-          enum:
-            - install
-            - update
-            - request
-    github_setup_result:
-      type: object
-      additionalProperties: false
-      required:
-        - outcome
-        - return_target
-        - installation_id
-        - kapplication_id
-        - project_id
-        - environment_id
-      properties:
-        outcome:
-          type: string
-          enum:
-            - connected
-            - request_sent
-            - rejected
-        return_target:
-          type: string
-          enum:
-            - organization_settings
-            - kapplication_source
-        installation_id:
-          type: string
-          format: uuid
-          nullable: true
-        kapplication_id:
-          type: string
-          format: uuid
-          nullable: true
-        project_id:
-          type: string
-          format: uuid
-          nullable: true
-        environment_id:
-          type: string
-          format: uuid
-          nullable: true
     github_installation:
       type: object
       additionalProperties: false
@@ -6221,6 +7421,627 @@ components:
           allOf:
             - $ref: '#/components/schemas/uuid'
           description: The public port the domain routes to. Defaults to the default port, or else the first public port.
+    application_security:
+      type: object
+      required:
+        - access
+        - rate_limits
+        - password
+        - firewall
+        - updated_at
+      properties:
+        access:
+          type: object
+          required:
+            - rules
+            - others
+          properties:
+            rules:
+              type: array
+              items:
+                $ref: '#/components/schemas/application_access_rule'
+            others:
+              $ref: '#/components/schemas/application_access_action'
+        rate_limits:
+          type: array
+          items:
+            $ref: '#/components/schemas/application_rate_limit'
+        password:
+          type: object
+          nullable: true
+          description: The username visitors must give with the application's password; null while the application has no password.
+          required:
+            - username
+          properties:
+            username:
+              type: string
+        firewall:
+          allOf:
+            - $ref: '#/components/schemas/application_firewall'
+          nullable: true
+          description: The web application firewall; null while it is off.
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the settings last changed; null while the application has none.
+    update_application_security:
+      type: object
+      additionalProperties: false
+      description: An application's access rules and rate limits. They apply to every served port of the application, on the internet and on private networks.
+      properties:
+        access:
+          type: object
+          additionalProperties: false
+          description: 'Which addresses may reach the application. Rules are evaluated in order: the first that matches decides, and `others` decides for the addresses no rule matches.'
+          properties:
+            rules:
+              type: array
+              maxItems: 100
+              items:
+                $ref: '#/components/schemas/application_access_rule'
+            others:
+              allOf:
+                - $ref: '#/components/schemas/application_access_action'
+              description: What happens to addresses no rule matches. `allow` by default.
+        rate_limits:
+          type: array
+          maxItems: 8
+          description: Requests each visitor, by address, may send, counted across the gateway's replicas. Each public port counts on its own, so a visitor may send the limit on each port.
+          items:
+            $ref: '#/components/schemas/application_rate_limit'
+      example:
+        access:
+          rules:
+            - address: 198.51.100.23
+              action: block
+              note: Scraper
+          others: allow
+        rate_limits:
+          - requests: 10
+            per: minute
+            path_prefix: /api/login
+    set_application_password:
+      type: object
+      required:
+        - username
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9._@-]+$
+          description: The username visitors give with the password.
+          example: preview
+    application_password:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          example: preview
+        password:
+          type: string
+          description: The generated password. Kapten keeps only its hash, so it is shown this once.
+    application_firewall:
+      type: object
+      required:
+        - mode
+        - level
+        - disabled_families
+        - exceptions
+        - body_limit
+        - max_fields
+        - when_unavailable
+        - bans
+        - status
+      properties:
+        mode:
+          type: string
+          enum:
+            - monitor
+            - block
+        level:
+          type: integer
+        disabled_families:
+          type: array
+          items:
+            $ref: '#/components/schemas/application_firewall_family'
+        exceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/application_firewall_exception'
+        body_limit:
+          type: integer
+        max_fields:
+          type: integer
+        when_unavailable:
+          type: string
+          enum:
+            - allow
+            - reject
+        bans:
+          type: object
+          required:
+            - enabled
+            - threshold
+            - duration_minutes
+          properties:
+            enabled:
+              type: boolean
+            threshold:
+              type: integer
+            duration_minutes:
+              type: integer
+        status:
+          type: string
+          enum:
+            - starting
+            - running
+            - degraded
+            - down
+            - unknown
+            - not_available
+          description: 'Whether the firewall answers: `starting` after it was turned on, `running`, `degraded` with some of its replicas down, `down` with none answering (requests then follow `when_unavailable`), `unknown` when the cluster has not reported it lately, `not_available` when this Kapten runs no firewall.'
+    update_application_firewall:
+      type: object
+      additionalProperties: false
+      description: The settings of an application's web application firewall. Fields left out take their default.
+      properties:
+        mode:
+          type: string
+          enum:
+            - monitor
+            - block
+          description: '`monitor` records the requests the firewall would block and lets them through; `block` rejects them with 403. `monitor` by default.'
+        level:
+          type: integer
+          minimum: 1
+          maximum: 3
+          description: 'The protection level: 1 (standard, recommended), 2 (strict) or 3 (maximum). Higher levels catch more attacks and flag more legitimate requests. 1 by default.'
+        disabled_families:
+          type: array
+          items:
+            $ref: '#/components/schemas/application_firewall_family'
+          description: Rule families that never run, such as `php` for an application without PHP.
+        exceptions:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/application_firewall_exception'
+        body_limit:
+          type: integer
+          minimum: 1024
+          maximum: 8388608
+          description: The largest request body inspected, in bytes. A longer body is not inspected at all; its headers and query still are. 131072 by default.
+        max_fields:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: The most query, form and JSON fields a request may carry. In `block` mode a request with more is rejected with 413 before inspection; in `monitor` mode it is recorded as one the firewall would block, and reaches the application uninspected. 255 by default.
+        when_unavailable:
+          type: string
+          enum:
+            - allow
+            - reject
+          description: 'What happens to a request the firewall does not answer within 200 ms: `allow` lets it reach the application uninspected, `reject` answers 503. `allow` by default.'
+        bans:
+          $ref: '#/components/schemas/application_firewall_bans'
+      example:
+        mode: block
+        level: 1
+        disabled_families:
+          - php
+          - java
+    application_firewall_exception:
+      type: object
+      additionalProperties: false
+      description: Rules that stop inspecting a part of the requests to a path, or the whole request when `target` is left out.
+      required:
+        - path
+        - rules
+      properties:
+        method:
+          type: string
+          maxLength: 16
+          description: An HTTP method; every method when left out.
+        path:
+          type: string
+          maxLength: 1024
+          description: The request path, without its query.
+        path_prefix:
+          type: boolean
+          description: Whether every path under `path` matches too.
+        rules:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: integer
+          description: The ids of the rules the exception removes.
+        target:
+          type: string
+          maxLength: 160
+          description: The part of the request the rules stop inspecting, such as `ARGS:comment` or `REQUEST_HEADERS:referer`.
+        note:
+          type: string
+          maxLength: 200
+          description: Why the exception exists. One line.
+      example:
+        method: POST
+        path: /admin/pages
+        rules:
+          - 941100
+        target: ARGS:content
+        note: Page editor sends HTML
+    application_firewall_family:
+      type: string
+      description: 'A family of firewall rules: `sqli` SQL injection, `xss` cross-site scripting, `rce` command injection, `lfi` and `rfi` file access, `protocol` and `multipart` protocol abuse, `method` disallowed methods, `scanner` scanners and bots, `generic` other injections, `session-fixation`, `php` and `java`.'
+      enum:
+        - method
+        - scanner
+        - protocol
+        - multipart
+        - lfi
+        - rfi
+        - rce
+        - php
+        - generic
+        - xss
+        - sqli
+        - session-fixation
+        - java
+    firewall_stats:
+      type: object
+      description: The firewall's numbers over a range, from the counters it exposes in the cluster.
+      required:
+        - range
+        - from
+        - to
+        - inspected
+        - blocked
+        - would_block
+        - banned
+        - added_latency_ms
+        - families
+        - timeline
+      properties:
+        range:
+          type: string
+          enum:
+            - 24h
+            - 7d
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        inspected:
+          type: integer
+          format: int64
+          description: Requests inspected.
+        blocked:
+          type: integer
+          format: int64
+          description: Requests rejected in block mode.
+        would_block:
+          type: integer
+          format: int64
+          description: Requests monitor mode would have rejected.
+        banned:
+          type: integer
+          format: int64
+          description: Requests rejected because their visitor was banned.
+        added_latency_ms:
+          type: object
+          required:
+            - p50
+            - p95
+          description: The inspection time of a request; null without inspected requests.
+          properties:
+            p50:
+              type: number
+              format: double
+              nullable: true
+            p95:
+              type: number
+              format: double
+              nullable: true
+        families:
+          type: array
+          description: Requests blocked or that would be blocked, by rule family, most first.
+          items:
+            type: object
+            required:
+              - family
+              - count
+            properties:
+              family:
+                type: string
+                description: 'A family of firewall rules, as listed for `disabled_families`, or `limits` for requests with more fields than allowed. A body over the inspection limit is not counted here: its rest is not inspected.'
+              count:
+                type: integer
+                format: int64
+        timeline:
+          type: array
+          description: Requests blocked and that would be blocked, per hour.
+          items:
+            type: object
+            required:
+              - time
+              - blocked
+              - would_block
+            properties:
+              time:
+                type: string
+                format: date-time
+                description: The start of the hour.
+              blocked:
+                type: integer
+                format: int64
+              would_block:
+                type: integer
+                format: int64
+    firewall_event:
+      type: object
+      required:
+        - time
+        - action
+        - rule_id
+        - family
+        - message
+        - location
+        - value
+        - rules
+        - score
+        - client_ip
+        - method
+        - path
+        - host
+        - status
+        - inspection_ms
+      properties:
+        time:
+          type: string
+          format: date-time
+        action:
+          type: string
+          enum:
+            - flagged
+            - would_block
+            - blocked
+            - banned
+          description: '`flagged` under the blocking score, `would_block` in monitor mode, `blocked`, or `banned` when the visitor''s address is banned; the requests rejected during the ban are counted in the stats, not listed.'
+        rule_id:
+          type: integer
+          description: The main rule that matched; 0 for a ban.
+        family:
+          type: string
+          description: The family of the main rule.
+        message:
+          type: string
+          description: What the main rule detects.
+        location:
+          type: string
+          description: The part of the request that matched, such as `ARGS_GET:id`.
+        value:
+          type: string
+          description: The start of the matched value, masked for fields that usually hold secrets.
+        rules:
+          type: array
+          items:
+            type: integer
+          description: Every rule that matched.
+        score:
+          type: integer
+        client_ip:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        host:
+          type: string
+        status:
+          type: integer
+          description: The status the firewall answered, 0 when it let the request through.
+        inspection_ms:
+          type: number
+          format: double
+    firewall_events_response:
+      type: object
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          description: The latest events first.
+          items:
+            $ref: '#/components/schemas/firewall_event'
+    firewall_visitors_response:
+      type: object
+      required:
+        - visitors
+      properties:
+        visitors:
+          type: array
+          description: The visitors with the most flagged requests first, at most 50.
+          items:
+            type: object
+            required:
+              - client_ip
+              - events
+              - blocked
+              - families
+              - last_seen
+              - to_review
+            properties:
+              client_ip:
+                type: string
+              events:
+                type: integer
+                format: int64
+                description: Requests flagged, blocked or that would be blocked.
+              blocked:
+                type: integer
+                format: int64
+              families:
+                type: array
+                items:
+                  type: string
+              last_seen:
+                type: string
+                format: date-time
+              to_review:
+                type: boolean
+                description: 'Whether the visitor looks like a user the firewall may wrongly flag rather than an attacker: a few flagged requests, and no scanner rule.'
+    firewall_exception_impact:
+      type: object
+      required:
+        - range
+        - requests
+        - visitors
+      description: 'What an exception would have let through over the last 7 days: the requests blocked or that would be blocked by one of its rules, on its paths, methods and request part, and the visitors who sent them. Requests other rules also flag count too, so this is an upper bound.'
+      properties:
+        range:
+          type: string
+          enum:
+            - 7d
+        requests:
+          type: integer
+          format: int64
+        visitors:
+          type: integer
+          format: int64
+    application_firewall_bans:
+      type: object
+      additionalProperties: false
+      description: 'Automatic bans: in block mode, a client address that sends `threshold` blocked requests within 10 minutes is rejected for `duration_minutes`, before inspection.'
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the firewall bans clients. `true` by default.
+        threshold:
+          type: integer
+          minimum: 5
+          maximum: 1000
+          description: Blocked requests within 10 minutes that ban a client. 10 by default.
+        duration_minutes:
+          type: integer
+          minimum: 1
+          maximum: 10080
+          description: How long a ban lasts, in minutes. 240 (4 hours) by default.
+    firewall_ban:
+      type: object
+      required:
+        - address
+        - source
+        - since
+        - until
+      properties:
+        address:
+          type: string
+          description: The client address. An IPv6 ban covers the address's whole /64, which one client usually holds.
+        source:
+          type: string
+          enum:
+            - automatic
+            - manual
+          description: '`automatic` after too many blocked requests, `manual` when banned by hand.'
+        since:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+        note:
+          type: string
+    firewall_bans_response:
+      type: object
+      required:
+        - bans
+      properties:
+        bans:
+          type: array
+          description: The addresses banned now, the latest first.
+          items:
+            $ref: '#/components/schemas/firewall_ban'
+    ban_address:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          description: The client IP address to ban, such as one from a firewall event.
+          example: 203.0.113.7
+        duration_minutes:
+          type: integer
+          minimum: 5
+          maximum: 10080
+          description: How long the ban lasts, in minutes. The automatic ban duration by default.
+        note:
+          type: string
+          maxLength: 200
+          description: Why the address is banned.
+    application_access_rule:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+        - action
+      properties:
+        address:
+          type: string
+          maxLength: 64
+          description: An IPv4 or IPv6 address, such as `203.0.113.7`, or a range in CIDR notation, such as `203.0.113.0/24`. Kapten stores it as a range, with the host bits cleared.
+        action:
+          $ref: '#/components/schemas/application_access_action'
+        note:
+          type: string
+          maxLength: 200
+          description: Why the rule exists, for the people who read it later. One line.
+      example:
+        address: 203.0.113.0/24
+        action: allow
+        note: Office
+    application_access_action:
+      type: string
+      enum:
+        - allow
+        - block
+      description: Whether matching visitors reach the application or get a 403 response.
+    application_rate_limit:
+      type: object
+      additionalProperties: false
+      required:
+        - requests
+        - per
+      properties:
+        requests:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: How many requests each visitor may send per period. Further requests get a 429 response.
+        per:
+          type: string
+          enum:
+            - second
+            - minute
+            - hour
+          description: The period the requests are counted over.
+        path_prefix:
+          type: string
+          maxLength: 256
+          description: Counts only the requests whose path starts with this prefix, such as `/api/login` (which covers `/api/login/reset` but not `/api/loginx`). Empty counts every request.
+      example:
+        requests: 10
+        per: minute
+        path_prefix: /api/login
     application_storage:
       type: object
       required:
@@ -6725,6 +8546,311 @@ components:
         mapping:
           IN_CLUSTER: '#/components/schemas/create_mongodb_in_cluster_database'
           MANAGED: '#/components/schemas/create_mongodb_managed_database'
+    bucket:
+      type: object
+      required:
+        - id
+        - organization_id
+        - project_id
+        - cluster_id
+        - environment_id
+        - s_id
+        - name
+        - backend
+        - settings
+        - available_settings
+        - connection
+        - created_at
+        - updated_at
+        - resource_state
+      properties:
+        id:
+          $ref: '#/components/schemas/uuid'
+        organization_id:
+          $ref: '#/components/schemas/uuid'
+        project_id:
+          $ref: '#/components/schemas/uuid'
+        cluster_id:
+          $ref: '#/components/schemas/uuid'
+        environment_id:
+          $ref: '#/components/schemas/uuid'
+        s_id:
+          type: string
+          description: Short identifier for the bucket.
+        name:
+          type: string
+          description: Name of the bucket.
+        description:
+          type: string
+          description: Optional bucket description.
+        backend:
+          $ref: '#/components/schemas/bucket_backend'
+        settings:
+          $ref: '#/components/schemas/bucket_settings'
+        available_settings:
+          type: array
+          description: Settings the bucket's backend supports.
+          items:
+            $ref: '#/components/schemas/bucket_setting'
+        connection:
+          $ref: '#/components/schemas/bucket_connection'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_run_id:
+          $ref: '#/components/schemas/uuid'
+          nullable: true
+          description: Last component run identifier.
+        last_run_status:
+          $ref: '#/components/schemas/component_deployment_state'
+          nullable: true
+          description: Last component run status for the bucket.
+        resource_state:
+          $ref: '#/components/schemas/component_resource_state'
+    create_bucket:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Name of the bucket, unique in its environment. Its variables start with KAPTEN_BUCKET_ and this name in upper case, with each run of other characters turned into one underscore. That part must not end in _PUBLIC, since "uploads-public" (UPLOADS_PUBLIC) would take the public endpoint variable of "uploads".
+        description:
+          type: string
+        settings:
+          $ref: '#/components/schemas/bucket_settings'
+    update_bucket:
+      type: object
+      description: The fields of a bucket that can change. Its backend cannot.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: New name of the bucket, under the same rule as at creation (in upper case, with each run of other characters turned into one underscore, it must not end in _PUBLIC).
+        description:
+          type: string
+        settings:
+          $ref: '#/components/schemas/bucket_settings'
+    bucket_backend:
+      type: string
+      description: Where a bucket lives. `s3` is Amazon S3 in the account and region of a cluster Kapten created on AWS; `object_store` is the object store Kapten runs in the cluster.
+      enum:
+        - s3
+        - object_store
+    bucket_setting:
+      type: string
+      description: A configurable behavior of a bucket.
+      enum:
+        - public_access
+        - read_only_components
+        - cors
+        - expiration
+        - previous_versions
+        - quota
+        - custom_domains
+    bucket_settings:
+      type: object
+      description: |
+        The configurable behaviors of a bucket. Every bucket is encrypted, blocks
+        public access unless `public_access` is enabled, and aborts incomplete
+        multipart uploads after 7 days. On update, an omitted field keeps its value.
+      properties:
+        public_access:
+          $ref: '#/components/schemas/bucket_public_access'
+        read_only_component_ids:
+          type: array
+          description: Applications and jobs of the environment that may only read. Every other component reads and writes.
+          items:
+            $ref: '#/components/schemas/uuid'
+        cors:
+          $ref: '#/components/schemas/bucket_cors'
+        expiration:
+          $ref: '#/components/schemas/bucket_expiration'
+        previous_versions_days:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 36500
+          description: Keeps overwritten and deleted objects this many days. 0 keeps none.
+        quota_gib:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Largest size of the bucket, in GiB. 0 sets no limit.
+    bucket_public_access:
+      type: object
+      description: Lets anyone read objects without credentials.
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+        prefix:
+          type: string
+          maxLength: 512
+          description: Only keys under this prefix are public, such as `assets/`. Every key when empty.
+    bucket_cors:
+      type: object
+      description: Browser origins allowed to call the bucket, for uploads from a web page.
+      required:
+        - use_environment_domains
+      properties:
+        use_environment_domains:
+          type: boolean
+          description: Allow the public domains of the environment's applications. A new bucket does.
+        allowed_origins:
+          type: array
+          maxItems: 32
+          description: Origins such as `https://app.example.com`, or `*`, when `use_environment_domains` is false. Empty allows none.
+          items:
+            type: string
+    bucket_expiration:
+      type: object
+      description: Deletes objects some days after their last write.
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+        days:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 36500
+        prefix:
+          type: string
+          maxLength: 512
+          description: Only keys under this prefix expire. Every key when empty.
+    bucket_capabilities:
+      type: object
+      required:
+        - backend
+        - settings
+      properties:
+        backend:
+          $ref: '#/components/schemas/bucket_backend'
+        settings:
+          type: array
+          description: Settings the backend supports. Setting another one returns 422.
+          items:
+            $ref: '#/components/schemas/bucket_setting'
+    bucket_connection:
+      type: object
+      description: How components reach the bucket. They receive the same values as variables.
+      required:
+        - bucket_name
+        - endpoint
+        - region
+        - variables
+      properties:
+        bucket_name:
+          type: string
+          description: Name of the bucket in its backend.
+        endpoint:
+          type: string
+          description: S3 endpoint of the bucket inside its cluster.
+        public_endpoint:
+          type: string
+          description: Address browsers and presigned URLs reach the bucket at. On the cluster's object store, absent while the cluster has no domain; on Amazon S3, the regional endpoint.
+        region:
+          type: string
+          description: Region S3 clients sign requests for.
+        variables:
+          type: array
+          description: Names of the variables components receive. On an S3 bucket, components authenticate with their workload identity and receive no keys.
+          items:
+            type: string
+    bucket_usage:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - MEASURED
+            - NOT_MEASURED
+            - UNKNOWN
+          description: MEASURED when the backend counted the bucket; NOT_MEASURED until its first count (Amazon S3 counts once a day); UNKNOWN when the cluster could not be reached.
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size of the bucket's objects, when measured.
+        objects:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of objects, when measured.
+        measured_at:
+          type: string
+          format: date-time
+          description: When the backend counted the bucket.
+    bucket_domain:
+      type: object
+      required:
+        - id
+        - hostname
+        - status
+        - status_reason
+        - created_at
+      properties:
+        id:
+          $ref: '#/components/schemas/uuid'
+        hostname:
+          type: string
+          description: The domain.
+        status:
+          $ref: '#/components/schemas/application_domain_status'
+        status_reason:
+          type: string
+          description: Why the domain is not verified yet, or why it failed. Empty once verified.
+        verified_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When Kapten saw the DNS record point at the cluster.
+        checked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When Kapten last looked for the DNS record.
+        created_at:
+          type: string
+          format: date-time
+    bucket_domain_list:
+      type: object
+      required:
+        - domains
+        - target
+      properties:
+        target:
+          type: string
+          nullable: true
+          description: 'The value of the CNAME record each domain needs, the bucket''s cluster name. Null while the cluster has no domain: custom domains cannot be verified then.'
+        domains:
+          type: array
+          items:
+            $ref: '#/components/schemas/bucket_domain'
+    add_bucket_domain:
+      type: object
+      required:
+        - hostname
+      properties:
+        hostname:
+          type: string
+          maxLength: 253
+          description: The domain, such as `files.example.com`. Apex and wildcard domains are not supported, nor domains under Kapten's own.
     cache:
       type: object
       required:
@@ -7176,6 +9302,7 @@ components:
         - KHelm
         - KDatabase
         - KCache
+        - KBucket
     component:
       type: object
       required:
@@ -7218,7 +9345,7 @@ components:
           description: Component family.
         subtype:
           type: string
-          description: Component subtype within its family, such as a database engine or job type.
+          description: Component subtype within its family, such as a database engine, a job type or an application source (`github` or `container`).
         created_at:
           type: string
           format: date-time
@@ -8144,6 +10271,10 @@ components:
         profile_id:
           type: string
           maxLength: 64
+        build:
+          type: boolean
+          description: Keeps the pool for builds. Its nodes are tainted so only builds run there, and every build pool shares one pool label, so a build runs natively on the pool of the architecture it builds for. A build pool uses Spot with On-Demand fallback and a general-purpose profile; keep at most one per architecture.
+          x-go-type-skip-optional-pointer: true
     ClusterNetworkConfig:
       type: object
       additionalProperties: false
@@ -8224,6 +10355,15 @@ components:
             - large
         grafana_enabled:
           type: boolean
+    ClusterRegistryInput:
+      description: The container registry that Kapten creates in the cluster's cloud account and region after the infrastructure, then sets as the cluster's default registry. Destroying the cluster deletes it with its images, so copy the images you keep elsewhere first.
+      type: object
+      additionalProperties: false
+      required:
+        - create
+      properties:
+        create:
+          type: boolean
     ProvisionClusterInput:
       type: object
       additionalProperties: false
@@ -8265,6 +10405,8 @@ components:
           $ref: '#/components/schemas/ClusterNetworkConfig'
         observability:
           $ref: '#/components/schemas/ClusterObservabilityInput'
+        registry:
+          $ref: '#/components/schemas/ClusterRegistryInput'
     ClusterDesiredConfig:
       type: object
       additionalProperties: false
@@ -8307,6 +10449,8 @@ components:
           $ref: '#/components/schemas/ClusterNetworkConfig'
         observability:
           $ref: '#/components/schemas/ClusterObservabilityInput'
+        registry:
+          $ref: '#/components/schemas/ClusterRegistryInput'
     ClusterObservabilityResources:
       type: object
       required:
@@ -8390,15 +10534,12 @@ components:
         - profile
         - cluster_uid
         - storage_class
-        - storage_class_uid
       properties:
         profile:
           type: string
         cluster_uid:
           type: string
         storage_class:
-          type: string
-        storage_class_uid:
           type: string
     ClusterFixedPool:
       type: object
@@ -8460,6 +10601,10 @@ components:
         profile_id:
           type: string
           maxLength: 64
+        build:
+          type: boolean
+          description: Keeps the pool for builds. Its nodes are tainted so only builds run there, and every build pool shares one pool label, so a build runs natively on the pool of the architecture it builds for. A build pool uses Spot with On-Demand fallback and a general-purpose profile; keep at most one per architecture.
+          x-go-type-skip-optional-pointer: true
     ClusterEKSConfig:
       type: object
       required:
@@ -8577,6 +10722,26 @@ components:
         created_at:
           type: string
           format: date-time
+    cluster_default_registry:
+      description: Where GitHub builds of the cluster push images when their source picks no container registry. `builtin` is the cluster's built-in registry, which must be on; `organization` is one of the organization's container registries. `none` means the cluster runs no built-in registry and has no default yet, so its builds need a registry picked by their source.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - builtin
+            - organization
+            - none
+        container_registry_id:
+          type: string
+          format: uuid
+          description: The organization container registry. Required when type is organization, refused otherwise.
+      example:
+        type: organization
+        container_registry_id: 3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b
     ClusterOperationEvent:
       type: object
       required:
@@ -8783,12 +10948,6 @@ components:
           minLength: 1
           maxLength: 100
           pattern: \S
-        kube_config:
-          type: string
-          format: byte
-          minLength: 1
-          maxLength: 1398104
-          writeOnly: true
         storage_class:
           type: string
           minLength: 1
@@ -9190,6 +11349,10 @@ components:
             minLength: 1
             maxLength: 64
           description: Empty selects all worker zones; specialized workload pools may select a subset. The kapten pool always spans all three.
+        build:
+          type: boolean
+          description: Keeps the pool for builds. Its nodes are tainted so only builds run there, and every build pool shares one pool label, so a build runs natively on the pool of the architecture it builds for. A build pool uses Spot with On-Demand fallback and a general-purpose profile; keep at most one per architecture.
+          x-go-type-skip-optional-pointer: true
     ConfigurationChoice:
       type: object
       additionalProperties: false
@@ -9237,6 +11400,9 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/PoolChoice'
+        create_registry:
+          description: Also checks that the credential can create the container registry the cluster asks for.
+          type: boolean
     ConfigurationValidation:
       type: object
       required:
@@ -9317,7 +11483,6 @@ components:
       additionalProperties: false
       required:
         - name
-        - kube_config
       properties:
         cloud_provider:
           type: string
@@ -9326,20 +11491,49 @@ components:
         name:
           type: string
           minLength: 1
-          maxLength: 100
+          maxLength: 50
           pattern: \S
-        kube_config:
+    ClusterEnrollmentToken:
+      description: A one-time token for the agent installed in the cluster. It is returned once and expires after an hour.
+      type: object
+      required:
+        - token
+        - expires_at
+      properties:
+        token:
           type: string
-          format: byte
-          minLength: 1
-          maxLength: 1398104
-          writeOnly: true
-        storage_class:
+        expires_at:
           type: string
-          minLength: 1
-          maxLength: 253
-        observability:
-          $ref: '#/components/schemas/ClusterObservabilityInput'
+          format: date-time
+    ClusterEnrollment:
+      type: object
+      required:
+        - cluster
+        - enrollment_token
+      properties:
+        cluster:
+          $ref: '#/components/schemas/cluster'
+        enrollment_token:
+          $ref: '#/components/schemas/ClusterEnrollmentToken'
+    cluster_default_registry_input:
+      description: Where GitHub builds of the cluster push images when their source picks no container registry. `builtin` is the cluster's built-in registry, which must be on; `organization` is one of the organization's container registries.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - builtin
+            - organization
+        container_registry_id:
+          type: string
+          format: uuid
+          description: The organization container registry. Required when type is organization, refused otherwise.
+      example:
+        type: organization
+        container_registry_id: 3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b
     cluster_network_port:
       type: object
       description: An application port served on a network.
@@ -9378,6 +11572,161 @@ components:
               $ref: '#/components/schemas/cluster_network_description'
         - $ref: '#/components/schemas/cluster_network_service'
       description: 'An omitted description is kept. The Envoy Service settings are replaced, and apply to managed networks only: an external network takes a description alone.'
+    cluster_addon_name:
+      type: string
+      maxLength: 40
+      pattern: ^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$
+      description: The add-on's name, a DNS label unique in the cluster. Its Helm release is `addon-<name>`. It never changes.
+    cluster_addon_kind:
+      type: string
+      description: '`HELM` installs a chart from a Helm repository or an OCI registry. `MANIFEST` installs Kubernetes objects, as a Helm release whose only template is the manifest.'
+      enum:
+        - HELM
+        - MANIFEST
+    cluster_addon_status:
+      type: string
+      description: '`PENDING` until the next install of the cluster''s add-ons, `INSTALLED` once its release is deployed, `FAILED` when the install failed, with the reason in `status_reason`.'
+      enum:
+        - PENDING
+        - INSTALLED
+        - FAILED
+    cluster_addon:
+      type: object
+      required:
+        - id
+        - cluster_id
+        - name
+        - kind
+        - position
+        - namespace
+        - repository_url
+        - chart
+        - version
+        - status
+        - status_reason
+        - reported_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/uuid'
+        cluster_id:
+          $ref: '#/components/schemas/uuid'
+        name:
+          $ref: '#/components/schemas/cluster_addon_name'
+        kind:
+          $ref: '#/components/schemas/cluster_addon_kind'
+        position:
+          type: integer
+          description: The add-on's place in the install order, from 0.
+        namespace:
+          type: string
+          description: The namespace of the release.
+        repository_url:
+          type: string
+          description: A Helm add-on's chart repository. Empty for an `oci://` chart or a manifest.
+        chart:
+          type: string
+          description: A Helm add-on's chart. Empty for a manifest.
+        version:
+          type: string
+          description: A Helm add-on's chart version. Empty for a manifest.
+        values:
+          type: string
+          description: A Helm add-on's values. Only returned when reading one add-on.
+        manifest:
+          type: string
+          description: A manifest add-on's objects. Only returned when reading one add-on.
+        status:
+          $ref: '#/components/schemas/cluster_addon_status'
+        status_reason:
+          type: string
+          description: Why the last install failed. Empty otherwise.
+        reported_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When an install last reported the add-on. Null before the first one.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    cluster_addon_list:
+      type: object
+      required:
+        - addons
+      properties:
+        addons:
+          type: array
+          description: The add-ons in install order, without their values or manifest.
+          items:
+            $ref: '#/components/schemas/cluster_addon'
+    cluster_addon_spec:
+      type: object
+      properties:
+        namespace:
+          type: string
+          maxLength: 63
+          description: The namespace of the release and of the objects that name none, created when missing. `default` when omitted. Namespaces whose names start with `kapten` are refused.
+        repository_url:
+          type: string
+          description: A Helm add-on's chart repository, an `https` URL. Empty when `chart` is an `oci://` reference.
+        chart:
+          type: string
+          description: 'A Helm add-on''s chart: its name in `repository_url`, or an `oci://` reference without a tag, such as `oci://ghcr.io/org/charts/agent`.'
+        version:
+          type: string
+          description: A Helm add-on's exact chart version, such as `1.2.3`. Ranges are refused.
+        values:
+          type: string
+          maxLength: 262144
+          description: A Helm add-on's values, as YAML. Stored in Kapten's secret store, since it can hold secrets.
+        manifest:
+          type: string
+          maxLength: 524288
+          description: A manifest add-on's Kubernetes objects, as YAML documents, each with its `apiVersion`, `kind` and `metadata.name`. Stored in Kapten's secret store, since it can hold secrets.
+    create_cluster_addon:
+      allOf:
+        - type: object
+          required:
+            - name
+            - kind
+          properties:
+            name:
+              $ref: '#/components/schemas/cluster_addon_name'
+            kind:
+              $ref: '#/components/schemas/cluster_addon_kind'
+        - $ref: '#/components/schemas/cluster_addon_spec'
+    update_cluster_addon:
+      allOf:
+        - $ref: '#/components/schemas/cluster_addon_spec'
+        - type: object
+          properties:
+            position:
+              type: integer
+              minimum: 0
+              description: Moves the add-on to this place in the install order, from 0; past the end, it goes last.
+      description: An omitted field is kept. The name and the kind never change.
+    InstallClusterInput:
+      type: object
+      additionalProperties: false
+      properties:
+        storage_class:
+          description: The StorageClass kapten-default copies. It must create volumes on demand. Defaults to the one the discovery recommends.
+          type: string
+          minLength: 1
+          maxLength: 253
+        builtin_registry:
+          description: Installs the cluster's own registry for the images Kapten builds.
+          type: boolean
+          default: true
+        default_registry:
+          $ref: '#/components/schemas/cluster_default_registry_input'
+          description: Where GitHub builds push when their source picks no registry. Defaults to the built-in registry, which must then be installed.
+        observability:
+          $ref: '#/components/schemas/ClusterObservabilityInput'
     create_container_registry_common:
       type: object
       required:
@@ -9422,8 +11771,6 @@ components:
         - $ref: '#/components/schemas/create_container_registry_common'
         - type: object
           required:
-            - access_key_id
-            - secret_access_key
             - region
           properties:
             type:
@@ -9432,10 +11779,14 @@ components:
                 - ECR
             access_key_id:
               type: string
-              description: AWS access key ID.
+              description: AWS access key ID. Required unless cloud_credential_id is set.
             secret_access_key:
               type: string
-              description: AWS secret access key.
+              description: AWS secret access key. Required unless cloud_credential_id is set.
+            cloud_credential_id:
+              type: string
+              format: uuid
+              description: Organization cloud account that signs ECR calls instead of an access key. Its role needs the ECR permissions that its guidance lists.
             region:
               type: string
               description: AWS region hosting the registry.
@@ -10055,11 +12406,16 @@ components:
             $ref: '#/components/schemas/error'
   headers:
     cache_control_no_store:
-      description: Prevents storage of GitHub integration response data.
+      description: Prevents storage of the response, which carries data that must not be cached.
       schema:
         type: string
         enum:
           - no-store
+    set_cookie_github_setup:
+      description: Binds the GitHub setup to this browser. GitHub's redirects back to Kapten must carry this cookie.
+      required: true
+      schema:
+        type: string
     location:
       description: Absolute URL the client is redirected to.
       required: true
