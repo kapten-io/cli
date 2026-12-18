@@ -62,6 +62,9 @@ type Operation struct {
 	Body            []byte
 	Status          int
 	Response        []byte
+	// ResponseHeaders holds the required headers of the success response,
+	// with synthetic values.
+	ResponseHeaders map[string]string
 }
 
 // QueryFlags are the CLI flags of the optional query parameters, sorted.
@@ -184,6 +187,7 @@ func Build(data []byte) (*Server, error) {
 				return nil, fmt.Errorf("%s: no declared success response", op.OperationID)
 			}
 			fixture.Status = codes[0]
+			fixture.ResponseHeaders = requiredResponseHeaders(op.Responses.Value(strconv.Itoa(fixture.Status)).Value)
 			response := nop.Responses.Codes.GetOrZero(strconv.Itoa(fixture.Status))
 			if response.Content != nil && response.Content.Len() > 0 {
 				media := response.Content.GetOrZero("application/json")
@@ -463,6 +467,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if fixture.Response != nil {
 		header.Set("Content-Type", "application/json")
 	}
+	for name, value := range fixture.ResponseHeaders {
+		header.Set(name, value)
+	}
 	output := (&openapi3filter.ResponseValidationInput{RequestValidationInput: input, Status: fixture.Status, Header: header, Options: &openapi3filter.Options{IncludeResponseStatus: true}}).SetBodyBytes(fixture.Response)
 	if err := openapi3filter.ValidateResponse(r.Context(), output); err != nil {
 		s.fail(w, 500, fmt.Errorf("%s response: %w", fixture.ID, err))
@@ -530,4 +537,17 @@ func normalizeValue(value any, schema *openapi3.Schema, key string) any {
 		}
 	}
 	return value
+}
+
+func requiredResponseHeaders(response *openapi3.Response) map[string]string {
+	headers := map[string]string{}
+	if response == nil {
+		return headers
+	}
+	for name, header := range response.Headers {
+		if header != nil && header.Value != nil && header.Value.Required {
+			headers[name] = "synthetic-" + strings.ToLower(name)
+		}
+	}
+	return headers
 }
