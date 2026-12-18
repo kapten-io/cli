@@ -154,6 +154,15 @@ included. API errors print one line to stderr and exit with
 status 1, so stdout only ever holds results; with `-o json` the error document
 goes to stdout for scripts.
 
+### Deploys
+
+A command that starts a run, such as `kapten applications deploy`, follows it
+until it ends: it prints the run's logs on stderr, then the final run, and
+exits 0 when the run succeeded, 1 when it failed, was canceled or timed out, 3
+when it waits for approval (a Terraform plan) and 124 when `--timeout` (30
+minutes by default) expired, leaving the run going. `--detach` returns the
+started run at once. Ctrl-C stops the wait, not the run.
+
 ### Server mode
 
 With `KAPTEN_CLIENT_ID` set to an OAuth application's client id, commands and

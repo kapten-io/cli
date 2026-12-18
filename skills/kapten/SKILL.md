@@ -27,7 +27,7 @@ The CLI is generated from Kapten's OpenAPI contract and changes with it. Do not 
 2. `kapten --help` lists resource groups; `kapten <group> --help` lists operations.
 3. `kapten <group> <operation> --help` shows positional arguments, an input example, the request schema with required fields marked `*`, enums and the response schema. Treat it as authoritative.
 4. Resolve parent and resource IDs from live `list`/`get` output with `-o json`. IDs are UUIDs; never substitute names.
-5. Run the operation, then verify the result with a read command and report the resource's name and ID.
+5. Run the operation, then verify the result with a read command and report the resource's name and ID. A deploy waits for its run and exits non-zero when it fails: read the logs it printed rather than polling `get-run`.
 
 When the user asked for a change, carry it through discovery, execution and verification. Do not stop because the exact operation was unknown before reading help.
 
