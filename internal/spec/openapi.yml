@@ -149,7 +149,7 @@ paths:
   /cluster/{cluster_id}/reconcile:
     post:
       summary: Reconcile a cluster's platform add-ons
-      description: Requires cluster-update permission. Admits a durable reconcile operation on the cluster's current revision. It applies the cluster's current settings (built-in registry, networks) and brings its platform add-ons to this Engine's versions. Refused while another operation of the cluster is in progress or before its provisioning succeeded. The cluster keeps serving and stays READY; the operation records the outcome. A failed reconcile is followed by a new one, not by a retry.
+      description: Requires cluster-update permission. Admits a durable reconcile operation on the cluster's current revision. It applies the cluster's current settings (built-in registry, networks), brings its platform add-ons to this Engine's versions and re-applies kube-state-metrics with this Engine's values, which keeps no data. Refused while another operation of the cluster is in progress or before its provisioning succeeded. The cluster keeps serving and stays READY; the operation records the outcome. A failed reconcile is followed by a new one, not by a retry.
       operationId: reconcileCluster
       x-cli-name: reconcile
       tags:
@@ -982,6 +982,55 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/cluster_pool'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/nodes:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the cluster's nodes with what their pods reserve
+      description: 'The cluster''s nodes now, read from its metrics through its agent, each with what it gives to pods (allocatable) and what its Running and Pending pods request and are limited to, then the same per pool and for the cluster. Each node also says what it uses, read from node-exporter, and the pressures, out-of-memory kills and evictions it had within the range; the cluster says how many pods no node can take now. Pools are the cluster''s own: a connected cluster''s from its last discovery, its unlabelled untainted Linux nodes in `linux-amd64` and `linux-arm64`; a created cluster''s from its configuration, with the CPU and memory caps of its Spot pools and the node count of its On-Demand pools. Kapten''s own pool, `kapten`, is listed last and marked reserved. A pool its nodes name but the cluster does not is added. A node''s addresses and provider ID are not returned. It lags the cluster by up to a minute, the time its metrics take to be scraped and queryable.'
+      operationId: listClusterNodes
+      x-cli-name: nodes
+      tags:
+        - clusters
+        - cluster
+      parameters:
+        - name: range
+          in: query
+          required: false
+          description: How far back the pressures, out-of-memory kills and evictions go. Defaults to 1h.
+          schema:
+            $ref: '#/components/schemas/metrics_range'
+      responses:
+        '200':
+          description: The cluster's nodes, pools and totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_nodes'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/nodes/{node_name}/metrics:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+      - $ref: '#/components/parameters/node_name'
+    get:
+      summary: Query a node's metrics
+      description: 'One node''s panels over a time range, read on demand from the cluster''s metrics store through its agent: the CPU, memory and disk it uses against its own total, with what its Running and Pending pods request for CPU and memory, and the traffic through its own network interfaces. What a node uses counts its system daemons, so it can exceed what it gives to pods. Panels are read by the node''s name: a node removed within the range keeps its earlier samples, and a name with none in the range returns panels without samples. Requires cluster-read permission.'
+      operationId: queryClusterNodeMetrics
+      x-cli-ignore: true
+      tags:
+        - cluster
+      parameters:
+        - $ref: '#/components/parameters/metrics_range'
+      responses:
+        '200':
+          description: The node's metric panels
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_metrics_response'
         default:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/install:
@@ -5715,13 +5764,16 @@ components:
       description: The unique identifier of the cluster add-on
       schema:
         $ref: '#/components/schemas/uuid'
-    storage_location_id:
-      name: storage_location_id
+    node_name:
+      name: node_name
       in: path
-      description: The unique identifier of the storage location
       required: true
+      description: The name of a node of the cluster, as Kubernetes names it.
       schema:
-        $ref: '#/components/schemas/uuid'
+        type: string
+        minLength: 1
+        maxLength: 253
+        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
     metrics_range:
       name: range
       in: query
@@ -5729,6 +5781,13 @@ components:
       description: How far back the metrics go. Defaults to 1h.
       schema:
         $ref: '#/components/schemas/metrics_range'
+    storage_location_id:
+      name: storage_location_id
+      in: path
+      description: The unique identifier of the storage location
+      required: true
+      schema:
+        $ref: '#/components/schemas/uuid'
     job_id:
       name: job_id
       in: path
@@ -12595,6 +12654,254 @@ components:
               minimum: 0
               description: Moves the add-on to this place in the install order, from 0; past the end, it goes last.
       description: An omitted field is kept. The name and the kind never change.
+    cluster_node_taint:
+      type: object
+      required:
+        - key
+        - value
+        - effect
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        effect:
+          type: string
+          description: NoSchedule, PreferNoSchedule or NoExecute.
+    cluster_node_resource:
+      type: object
+      required:
+        - allocatable
+        - requested
+        - limits
+      description: What nodes give to pods against what their Running and Pending pods request and are limited to, in cores for CPU and in bytes for memory.
+      properties:
+        allocatable:
+          type: number
+          format: double
+          description: What the nodes give to pods.
+        requested:
+          type: number
+          format: double
+          description: What their pods request, which the scheduler reserves.
+        limits:
+          type: number
+          format: double
+          description: What their pods are limited to; it can exceed allocatable.
+    cluster_node_pods:
+      type: object
+      required:
+        - allocatable
+        - scheduled
+      properties:
+        allocatable:
+          type: integer
+          description: How many pods the nodes accept.
+        scheduled:
+          type: integer
+          description: Their Running and Pending pods.
+    cluster_node_usage:
+      type: object
+      required:
+        - cpu
+        - cpu_total
+        - memory_bytes
+        - memory_total_bytes
+      description: 'What a node uses, read from node-exporter: its processes, pods and system daemons alike, against the node''s own total, so it can exceed what the node gives to pods. CPU and network are averaged over the last minute.'
+      properties:
+        cpu:
+          type: number
+          format: double
+          description: The cores it uses.
+        cpu_total:
+          type: number
+          format: double
+          description: Its cores.
+        memory_bytes:
+          type: integer
+          format: int64
+          description: The memory it uses, its total less what is available.
+        memory_total_bytes:
+          type: integer
+          format: int64
+        disk_used_bytes:
+          type: integer
+          format: int64
+          description: 'What pods can no longer write of the filesystem the kubelet keeps pods'' data on, the one disk pressure watches: its size less what is available, so blocks reserved for root count as used, as the kubelet counts them before evicting pods; absent when node-exporter reads none.'
+        disk_free_bytes:
+          type: integer
+          format: int64
+          description: What pods can still write to that filesystem.
+        network_received_bytes_per_second:
+          type: number
+          format: double
+          description: Traffic in through its own interfaces, not pods' virtual ones; absent when it has none.
+        network_sent_bytes_per_second:
+          type: number
+          format: double
+          description: Traffic out through its own interfaces.
+    cluster_node:
+      type: object
+      required:
+        - name
+        - ready
+        - unschedulable
+        - taints
+        - cpu
+        - memory
+        - pods
+        - pressure
+        - oom_kills
+        - evictions
+      description: A node of the cluster. Its optional fields are absent when the node does not carry the label they come from.
+      properties:
+        name:
+          type: string
+        pool:
+          type: string
+          description: The pool the node is in; absent when it is in none, as a tainted unlabelled node of a connected cluster.
+        instance_type:
+          type: string
+          description: Its machine type, from `node.kubernetes.io/instance-type`.
+        zone:
+          type: string
+          description: Its zone, from `topology.kubernetes.io/zone`.
+        architecture:
+          type: string
+          description: Its architecture, from `kubernetes.io/arch`.
+        capacity_type:
+          type: string
+          enum:
+            - spot
+            - on_demand
+          description: Whether it is a Spot or an On-Demand machine, from Karpenter's or an EKS node group's label.
+        kubelet_version:
+          type: string
+        os_image:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        ready:
+          type: boolean
+          description: Whether its Ready condition is true.
+        unschedulable:
+          type: boolean
+          description: Whether it is cordoned, so new pods are not placed on it.
+        taints:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_node_taint'
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage it gives to pods (their writable layers, logs and emptyDir volumes).
+        usage:
+          $ref: '#/components/schemas/cluster_node_usage'
+        pressure:
+          type: array
+          items:
+            type: string
+            enum:
+              - memory
+              - disk
+              - pid
+          description: The pressures the node reported within the range, when the kubelet starts evicting pods or refusing new ones.
+        oom_kills:
+          type: integer
+          description: The processes the kernel killed for lack of memory within the range, inside a container's memory limit or not.
+        evictions:
+          type: integer
+          description: The pods the kubelet evicted from the node within the range. A pod evicted before it, and still there, is not counted.
+    cluster_pool_nodes:
+      type: object
+      required:
+        - name
+        - reserved
+        - nodes
+        - cpu
+        - memory
+        - pods
+      properties:
+        name:
+          type: string
+        reserved:
+          type: boolean
+          description: Whether it is Kapten's own pool, where its platform runs.
+        nodes:
+          type: integer
+          description: Its nodes now.
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage its nodes give to pods.
+        limit_cpu:
+          type: number
+          format: double
+          description: The cores a created cluster's Spot pools of this name may grow to.
+        limit_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory a created cluster's Spot pools of this name may grow to.
+        fixed_nodes:
+          type: integer
+          description: The nodes a created cluster's On-Demand pools of this name keep.
+    cluster_node_total:
+      type: object
+      required:
+        - nodes
+        - cpu
+        - memory
+        - pods
+      description: The cluster's nodes summed.
+      properties:
+        nodes:
+          type: integer
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage the nodes give to pods.
+    cluster_nodes:
+      type: object
+      required:
+        - nodes
+        - pools
+        - total
+        - waiting_pods
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_node'
+          description: The cluster's nodes, by name.
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_pool_nodes'
+          description: The cluster's pools with their nodes summed, Kapten's own after the others.
+        total:
+          $ref: '#/components/schemas/cluster_node_total'
+        waiting_pods:
+          type: integer
+          description: 'The pods no node can take now, which wait to be scheduled: short of room, or kept off every node by a cordon, taints or a selector.'
     InstallClusterInput:
       type: object
       additionalProperties: false
