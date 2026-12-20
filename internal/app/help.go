@@ -4,11 +4,37 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
+
+	"github.com/kapten-io/cli/internal/spec"
+	"gopkg.in/yaml.v3"
 )
 
-// groupDescriptions replaces the generic "Operations tagged …" summaries the
-// embedded runtime gives resource groups. Every generated group needs one
+// groupDescription replaces the generic "Operations tagged …" summary the
+// embedded runtime gives a resource group: the Engine document's
+// x-cli-groups names each group's, so a group the API adds arrives with its
+// description. Every generated group needs one
 // (TestEveryResourceGroupHasADescription).
+func groupDescription(group string) (string, bool) {
+	if description, ok := specGroupDescriptions()[group]; ok {
+		return description, true
+	}
+	description, ok := groupDescriptions[group]
+	return description, ok
+}
+
+var specGroupDescriptions = sync.OnceValue(func() map[string]string {
+	var document struct {
+		Groups map[string]string `yaml:"x-cli-groups"`
+	}
+	if err := yaml.Unmarshal(spec.OpenAPI, &document); err != nil {
+		return nil
+	}
+	return document.Groups
+})
+
+// groupDescriptions describes the groups of an Engine document without
+// x-cli-groups.
 var groupDescriptions = map[string]string{
 	"applications":      "Deploy and run long-running applications",
 	"caches":            "Create and manage caches",
@@ -71,7 +97,7 @@ Use "kapten <command> --help" for more information about a command.
 func rewriteHelp(help string, root bool) string {
 	help = taggedSummary.ReplaceAllStringFunc(help, func(match string) string {
 		tag := taggedSummary.FindStringSubmatch(match)[1]
-		if description, ok := groupDescriptions[tag]; ok {
+		if description, ok := groupDescription(tag); ok {
 			return description
 		}
 		return match

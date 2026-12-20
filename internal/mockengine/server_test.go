@@ -56,6 +56,9 @@ func TestCanonicalGeneratedResponses(t *testing.T) {
 			if op.Response != nil {
 				header.Set("Content-Type", "application/json")
 			}
+			for name, value := range op.ResponseHeaders {
+				header.Set(name, value)
+			}
 			input := &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params}
 			responseInput := (&openapi3filter.ResponseValidationInput{RequestValidationInput: input, Status: op.Status, Header: header, Options: &openapi3filter.Options{IncludeResponseStatus: true}}).SetBodyBytes(op.Response)
 			if err := openapi3filter.ValidateResponse(req.Context(), responseInput); err != nil {

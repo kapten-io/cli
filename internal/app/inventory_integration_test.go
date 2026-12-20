@@ -63,8 +63,8 @@ func TestEveryResourceGroupHasADescription(t *testing.T) {
 		if operation.Ignored {
 			continue
 		}
-		if _, ok := groupDescriptions[operation.Groups[0]]; !ok {
-			t.Errorf("resource group %q has no entry in groupDescriptions", operation.Groups[0])
+		if _, ok := groupDescription(operation.Groups[0]); !ok {
+			t.Errorf("resource group %q has no description in the Engine document's x-cli-groups", operation.Groups[0])
 		}
 	}
 	var out, diagnostics bytes.Buffer
