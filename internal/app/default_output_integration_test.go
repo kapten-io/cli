@@ -23,6 +23,10 @@ func TestEveryResourceDefaultOutputIntegration(t *testing.T) {
 			args := append([]string{"kapten", operation.Groups[0], operation.Command}, operation.Args...)
 			args = append(args, operation.QueryFlags()...)
 			args = append(args, "--rsh-no-paginate", "--rsh-no-cache", "--rsh-retry=0", "--rsh-timeout=5s")
+			// Following a run is covered by wait_integration_test.go
+			if waitCommands()[operation.Groups[0]+" "+operation.Command] {
+				args = append(args, "--detach")
+			}
 			if operation.Body != nil {
 				args = append(args, string(operation.Body))
 			}

@@ -140,6 +140,17 @@ func (a *App) resourceWithContext(runCtx context.Context, args []string, name st
 		}
 	}
 
+	if !showHelp && !isCompletionRequest(args) && len(args) >= 2 && waitCommands()[args[0]+" "+args[1]] {
+		opts, rest, err := waitArguments(args)
+		if err != nil {
+			return err
+		}
+		if !opts.detach {
+			return a.deployAndWait(runCtx, ctx, rest, opts)
+		}
+		args = rest
+	}
+
 	cli, err := a.newResourceRuntime(runCtx, ctx)
 	if err != nil {
 		return err
@@ -154,7 +165,8 @@ func (a *App) resourceWithContext(runCtx context.Context, args []string, name st
 	if showHelp && !isCompletionRequest(args) && (len(args) == 0 || args[0] != "completion") {
 		help = &bytes.Buffer{}
 		cli.Stdout = help
-		defer func() { fmt.Fprint(a.Out, rewriteHelp(help.String(), rootHelp)) }()
+		waits := len(args) >= 2 && waitCommands()[args[0]+" "+args[1]]
+		defer func() { fmt.Fprint(a.Out, withWaitHelp(rewriteHelp(help.String(), rootHelp), waits)) }()
 	}
 	if err := cli.Run(call); err != nil {
 		if runCtx.Err() != nil {

@@ -54,6 +54,9 @@ func TestEveryResourceOperationIntegration(t *testing.T) {
 			argv := []string{"kapten", group, op.Command}
 			argv = append(argv, op.Args...)
 			argv = append(argv, op.QueryFlags()...)
+			if waitCommands()[command] {
+				argv = append(argv, "--detach")
+			}
 			argv = append(argv, "--rsh-no-paginate", "--rsh-no-cache", "--rsh-retry", "0", "--rsh-timeout", "5s", "--rsh-output-format", "json", "--rsh-filter", ".body")
 			if op.Body != nil {
 				argv = append(argv, string(op.Body))

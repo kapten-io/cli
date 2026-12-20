@@ -27,6 +27,6 @@ func main() {
 		if !app.IsRenderedAPIError(err) {
 			fmt.Fprintf(os.Stderr, "kapten: %v\n", err)
 		}
-		os.Exit(1)
+		os.Exit(app.ExitCode(err))
 	}
 }
