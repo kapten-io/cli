@@ -51,8 +51,11 @@ mise run build
 ### Engine API contract
 
 The commands come from the Engine OpenAPI document embedded in
-`internal/spec/openapi.yml`. When the Engine's contract changes, copy the
-bundled document from a checkout of the Engine's repository:
+`internal/spec/openapi.yml`. Once production runs a new version of the
+Engine, a pull request on the branch `engine-api` brings its document here,
+and the Engine API workflow merges it when CI passes. To try an Engine that is
+not deployed yet, copy the bundled document from a checkout of the Engine's
+repository:
 
 ```bash
 mise run spec:update -- ../kapten

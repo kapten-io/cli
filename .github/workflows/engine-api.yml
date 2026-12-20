@@ -1,0 +1,52 @@
+name: Engine API
+
+# Merges the pull request that brings the Engine API production runs
+# (branch engine-api, opened by the GitHub App Kapten Release from kapten),
+# once CI passed on its latest commit. The merge then releases it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    name: Merge
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'engine-api' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Lends the key of the GitHub App Kapten Release to main only
+    environment: release
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          # GitHub accepts the App ID wherever it takes the client ID
+          client-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: cli
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Only the App's own pull request, at the commit CI checked: a newer
+      # push waits for its own CI run.
+      - name: Merge the pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=kapten-io:engine-api" \
+            --jq '.[] | select(.user.login == "kapten-release[bot]") | .number')"
+          if [[ -z "$pr" ]]; then
+            echo "No open pull request of kapten-release[bot] on engine-api."
+            exit 0
+          fi
+          title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .title)"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" \
+            -f sha="$SHA" -f merge_method=squash -f commit_title="$title" -f commit_message= \
+            --jq .message | tee -a "$GITHUB_STEP_SUMMARY"
