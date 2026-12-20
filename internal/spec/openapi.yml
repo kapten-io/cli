@@ -23,12 +23,16 @@ tags:
     description: Kubernetes clusters connected to the organization
   - name: container-registry
     description: Registries Kapten pulls images from and pushes builds to
+  - name: storage-location
+    description: Buckets where Kapten writes database backups and Terraform state
   - name: application
     description: Long-running applications, built from GitHub or deployed from an image
   - name: database
     description: PostgreSQL, MySQL, MongoDB and Redis databases
   - name: cache
     description: Cache management
+  - name: terraform
+    description: Terraform and OpenTofu modules run in the environment's cluster
   - name: bucket
     description: Object storage buckets
   - name: component
@@ -661,7 +665,7 @@ paths:
           $ref: '#/components/responses/error_response'
     put:
       summary: Update a cluster
-      description: Renames a cluster, turns its built-in registry on or off, or changes its default registry. Use failed-operation repair to correct initialization settings.
+      description: Renames a cluster, turns its built-in registry on or off, or changes its default registry or storage location. Use failed-operation repair to correct initialization settings.
       operationId: updateCluster
       x-cli-name: update
       tags:
@@ -693,49 +697,6 @@ paths:
       responses:
         '204':
           description: Cluster deleted successfully
-        default:
-          $ref: '#/components/responses/error_response'
-  /cluster/{cluster_id}/backup-destination:
-    parameters:
-      - $ref: '#/components/parameters/cluster_id'
-    put:
-      summary: Set a cluster's backup destination
-      description: Checks the bucket by writing and deleting a test object, then makes it where the cluster's databases write their backups from their next deployment. A bucket the check cannot write to returns 422.
-      operationId: setClusterBackupDestination
-      x-cli-name: set-backup-destination
-      tags:
-        - clusters
-        - cluster
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/set_cluster_backup_destination_dto'
-      responses:
-        '200':
-          description: Backup destination set
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/cluster'
-        default:
-          $ref: '#/components/responses/error_response'
-    delete:
-      summary: Remove a cluster's backup destination
-      description: Removes the backup destination and its keys. Databases that need a bucket for their backups stop backing up from their next deployment.
-      operationId: removeClusterBackupDestination
-      x-cli-name: remove-backup-destination
-      tags:
-        - clusters
-        - cluster
-      responses:
-        '200':
-          description: Backup destination removed
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/cluster'
         default:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/networks:
@@ -970,7 +931,7 @@ paths:
       operationId: getClusterDiscovery
       x-cli-name: discovery
       tags:
-        - cluster
+        - clusters
       responses:
         '200':
           description: The last discovery
@@ -986,7 +947,7 @@ paths:
       operationId: runClusterDiscovery
       x-cli-name: discover
       tags:
-        - cluster
+        - clusters
       responses:
         '202':
           description: Discovery started
@@ -1030,7 +991,7 @@ paths:
       operationId: installCluster
       x-cli-name: install
       tags:
-        - cluster
+        - clusters
       parameters:
         - $ref: '#/components/parameters/cluster_id'
         - name: Idempotency-Key
@@ -1062,7 +1023,7 @@ paths:
       operationId: createClusterEnrollmentToken
       x-cli-name: create-enrollment-token
       tags:
-        - cluster
+        - clusters
       parameters:
         - $ref: '#/components/parameters/cluster_id'
       responses:
@@ -1082,8 +1043,9 @@ paths:
       summary: List container registries
       description: Returns the organization's container registries, a page at a time.
       operationId: listContainerRegistries
-      x-cli-ignore: true
+      x-cli-name: list
       tags:
+        - container-registries
         - container-registry
       parameters:
         - $ref: '#/components/parameters/pagination_limit'
@@ -1109,8 +1071,9 @@ paths:
       summary: Create a container registry
       description: Adds a container registry to the organization, with the credentials Kapten uses to pull and push images.
       operationId: createContainerRegistry
-      x-cli-ignore: true
+      x-cli-name: create
       tags:
+        - container-registries
         - container-registry
       requestBody:
         required: true
@@ -1132,8 +1095,9 @@ paths:
       summary: Get a container registry
       description: Returns a container registry.
       operationId: getContainerRegistry
-      x-cli-ignore: true
+      x-cli-name: get
       tags:
+        - container-registries
         - container-registry
       parameters:
         - $ref: '#/components/parameters/container_registry_id'
@@ -1151,8 +1115,9 @@ paths:
       summary: Update a container registry
       description: Updates a container registry and its credentials.
       operationId: updateContainerRegistry
-      x-cli-ignore: true
+      x-cli-name: update
       tags:
+        - container-registries
         - container-registry
       parameters:
         - $ref: '#/components/parameters/container_registry_id'
@@ -1175,14 +1140,114 @@ paths:
       summary: Delete a container registry
       description: Removes a container registry and deletes its stored credentials.
       operationId: deleteContainerRegistry
-      x-cli-ignore: true
+      x-cli-name: delete
       tags:
+        - container-registries
         - container-registry
       parameters:
         - $ref: '#/components/parameters/container_registry_id'
       responses:
         '204':
           description: Container registry deleted successfully
+        default:
+          $ref: '#/components/responses/error_response'
+  /storage-locations:
+    get:
+      summary: List storage locations
+      description: Returns the organization's storage locations by name.
+      operationId: listStorageLocations
+      x-cli-name: list
+      tags:
+        - storage-locations
+        - storage-location
+      responses:
+        '200':
+          description: Storage locations retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/storage_location'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Create a storage location
+      description: Checks the bucket by writing and deleting a test object, then adds it to the organization. A bucket the check cannot write to returns 422.
+      operationId: createStorageLocation
+      x-cli-name: create
+      tags:
+        - storage-locations
+        - storage-location
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_storage_location'
+      responses:
+        '200':
+          description: Storage location created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/storage_location'
+        default:
+          $ref: '#/components/responses/error_response'
+  /storage-locations/{storage_location_id}:
+    parameters:
+      - $ref: '#/components/parameters/storage_location_id'
+    get:
+      summary: Get a storage location
+      description: Returns a storage location, without its keys.
+      operationId: getStorageLocation
+      x-cli-name: get
+      tags:
+        - storage-locations
+        - storage-location
+      responses:
+        '200':
+          description: Storage location retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/storage_location'
+        default:
+          $ref: '#/components/responses/error_response'
+    patch:
+      summary: Update a storage location
+      description: Renames a storage location or changes its bucket or keys. A changed bucket or new keys are checked by writing and deleting a test object; a bucket the check cannot write to returns 422. Clusters and components that use the location get the change from their next deployment; data already written stays where it is.
+      operationId: updateStorageLocation
+      x-cli-name: update
+      tags:
+        - storage-locations
+        - storage-location
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_storage_location'
+      responses:
+        '200':
+          description: Storage location updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/storage_location'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete a storage location
+      description: Removes a storage location and its keys; the data in the bucket stays. A location that clusters use as their default returns 409 and names them.
+      operationId: deleteStorageLocation
+      x-cli-name: delete
+      tags:
+        - storage-locations
+        - storage-location
+      responses:
+        '204':
+          description: Storage location deleted
         default:
           $ref: '#/components/responses/error_response'
   /project:
@@ -1614,8 +1679,9 @@ paths:
       summary: Query environment logs
       description: Returns the environment's log entries that match the query, read through Kapten's agent on its cluster.
       operationId: queryEnvironmentLogs
-      x-cli-ignore: true
+      x-cli-name: logs
       tags:
+        - environments
         - environment
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -2092,8 +2158,9 @@ paths:
       summary: Query component logs
       description: Returns the component's log entries that match the query, read through Kapten's agent on its cluster.
       operationId: queryComponentLogs
-      x-cli-ignore: true
+      x-cli-name: logs
       tags:
+        - components
         - component
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -3993,6 +4060,381 @@ paths:
                 $ref: '#/components/schemas/component_run_logs_response'
         default:
           $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform:
+    post:
+      summary: Create a Terraform component
+      description: Adds a Terraform or OpenTofu module to the environment. Deploy the component to plan and apply it.
+      operationId: createTerraform
+      x-cli-name: create
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_terraform'
+      responses:
+        '200':
+          description: Terraform component created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/engines:
+    get:
+      summary: List Terraform engines
+      description: Returns the engines that run Terraform components and the versions Kapten supports.
+      operationId: listTerraformEngines
+      x-cli-name: list-engines
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+      responses:
+        '200':
+          description: Terraform engines
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/terraform_engine'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}:
+    get:
+      summary: Get a Terraform component
+      operationId: getTerraform
+      x-cli-name: get
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      responses:
+        '200':
+          description: Terraform component
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform'
+        default:
+          $ref: '#/components/responses/error_response'
+    patch:
+      summary: Update a Terraform component
+      description: Changes a Terraform component. Deploy the component to apply the change.
+      operationId: updateTerraform
+      x-cli-name: update
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/update_terraform'
+      responses:
+        '200':
+          description: Terraform component updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform'
+        default:
+          $ref: '#/components/responses/error_response'
+    delete:
+      summary: Delete a Terraform component
+      description: |-
+        Destroys the resources of a Terraform component, then removes the component and its state.
+        If the destroy fails, the component stays with the failed run. A component that never deployed
+        has nothing to destroy: its run only removes what reading its module left in the cluster,
+        with or without keep_resources. With keep_resources, a component that deployed is removed at
+        once and its resources and state are left as they are. A deletion that runs in the cluster
+        is refused while the component's module is being read.
+      operationId: deleteTerraform
+      x-cli-name: delete
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - name: keep_resources
+          in: query
+          required: false
+          description: Remove the component without destroying its resources.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '202':
+          description: Destroy run queued; the component is removed when it succeeds
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        '204':
+          description: Terraform component deleted at once, its resources kept or nothing of it in the cluster
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/deploy:
+    post:
+      summary: Deploy a Terraform component
+      description: Plans the module of the specified Terraform component and applies the plan.
+      operationId: deployTerraform
+      x-cli-name: deploy
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      responses:
+        '200':
+          description: Run queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/unlock:
+    post:
+      summary: Release the state lock of a Terraform component
+      description: Releases the state lock that a stopped run left, with a force-unlock run. Only the lock that the component's latest run reported can be released.
+      operationId: unlockTerraform
+      x-cli-name: unlock
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/unlock_terraform'
+      responses:
+        '200':
+          description: Run queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/inspection:
+    get:
+      summary: Get a Terraform component's module inspection
+      description: Returns the variables and outputs the module declares, as its latest inspection read them.
+      operationId: getTerraformInspection
+      x-cli-name: inspection
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      responses:
+        '200':
+          description: Latest inspection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_inspection'
+        default:
+          $ref: '#/components/responses/error_response'
+    post:
+      summary: Inspect a Terraform component's module
+      description: Reads the module's variables and outputs again, in a Job of the environment's cluster. The module is not run.
+      operationId: inspectTerraform
+      x-cli-name: inspect
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+      responses:
+        '202':
+          description: Inspection started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_inspection'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/runs:
+    get:
+      summary: List Terraform component runs
+      description: Fetches the runs of the specified Terraform component, newest first, with their plans.
+      operationId: listTerraformRuns
+      x-cli-name: list-runs
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - $ref: '#/components/parameters/component_run_action'
+        - $ref: '#/components/parameters/component_run_trigger'
+        - $ref: '#/components/parameters/component_run_status'
+        - $ref: '#/components/parameters/component_run_created_after'
+        - $ref: '#/components/parameters/component_run_created_before'
+        - $ref: '#/components/parameters/pagination_limit'
+        - $ref: '#/components/parameters/pagination_number'
+      responses:
+        '200':
+          description: Terraform runs retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/paginated_response'
+                  - type: object
+                    properties:
+                      records:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/runs/{component_run_id}:
+    get:
+      summary: Get a Terraform component run
+      description: Fetches a run of the specified Terraform component with its plan.
+      operationId: getTerraformRun
+      x-cli-name: get-run
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - $ref: '#/components/parameters/component_run_id'
+      responses:
+        '200':
+          description: Terraform run retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/runs/{component_run_id}/logs:
+    post:
+      summary: Query Terraform component run logs
+      description: |
+        Queries the logs of one run of the specified Terraform component: the Engine and agent lifecycle events, and the output of the Job that ran the module.
+
+        When `from` or `to` is omitted, Kapten derives a default time window from the run timestamps. The logs are read from the configured log backend and follow its retention.
+      operationId: queryTerraformRunLogs
+      x-cli-name: query-run-logs
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - $ref: '#/components/parameters/component_run_id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/component_run_logs_request'
+            examples:
+              timelineView:
+                summary: Timeline only
+                value:
+                  view: timeline
+                  limit: 200
+                  source:
+                    - control_plane
+                    - agent
+              rawView:
+                summary: Raw run-scoped records only
+                value:
+                  view: raw
+                  levels:
+                    - info
+                    - warn
+                    - error
+                  text: plan
+              bothView:
+                summary: Timeline and raw records
+                value:
+                  view: both
+                  from: '2026-07-03T10:00:00Z'
+                  to: '2026-07-03T10:30:00Z'
+                  limit: 500
+      responses:
+        '200':
+          description: Terraform run logs retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_run_logs_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/runs/{component_run_id}/approve:
+    post:
+      summary: Approve a Terraform plan
+      description: Applies the plan a run of the specified Terraform component waits with. The run applies it shortly after.
+      operationId: approveTerraformPlan
+      x-cli-name: approve
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - $ref: '#/components/parameters/component_run_id'
+      responses:
+        '202':
+          description: Decision accepted; the run still waits until its workflow records it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}/runs/{component_run_id}/reject:
+    post:
+      summary: Reject a Terraform plan
+      description: Ends a run of the specified Terraform component whose plan waits for approval, without applying it.
+      operationId: rejectTerraformPlan
+      x-cli-name: reject
+      tags:
+        - terraform
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/terraform_id'
+        - $ref: '#/components/parameters/component_run_id'
+      responses:
+        '202':
+          description: Decision accepted; the run still waits until its workflow records it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/terraform_run'
+        default:
+          $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/job/{job_id}/deploy:
     post:
       summary: Deploy a job
@@ -5066,6 +5508,13 @@ components:
       description: Unique identifier of the cache.
       schema:
         $ref: '#/components/schemas/uuid'
+    terraform_id:
+      name: terraform_id
+      in: path
+      required: true
+      description: Unique identifier of the Terraform component.
+      schema:
+        $ref: '#/components/schemas/uuid'
     bucket_id:
       name: bucket_id
       in: path
@@ -5266,6 +5715,13 @@ components:
       description: The unique identifier of the cluster add-on
       schema:
         $ref: '#/components/schemas/uuid'
+    storage_location_id:
+      name: storage_location_id
+      in: path
+      description: The unique identifier of the storage location
+      required: true
+      schema:
+        $ref: '#/components/schemas/uuid'
     metrics_range:
       name: range
       in: query
@@ -5350,7 +5806,7 @@ components:
         - created_at
         - update_at
         - deleted_at
-        - backup_destination
+        - default_storage_location_id
         - domain
         - gateway_addresses
         - builtin_registry
@@ -5403,11 +5859,11 @@ components:
           format: date-time
           nullable: true
           description: The timestamp when the cluster was deleted updated.
-        backup_destination:
-          allOf:
-            - $ref: '#/components/schemas/cluster_backup_destination'
+        default_storage_location_id:
+          type: string
+          format: uuid
           nullable: true
-          description: Where the cluster's databases write their backups, or null when they have nowhere to.
+          description: The storage location where the cluster's databases write their backups, unless they pick another; null when they have nowhere to.
         domain:
           type: string
           nullable: true
@@ -5424,7 +5880,7 @@ components:
           description: When the agent installed with an enrollment token last registered the cluster. Null until it does.
       example:
         agent_connected_at: null
-        backup_destination: null
+        default_storage_location_id: null
         cloud_provider: aws
         created_at: '2025-06-10T22:16:02Z'
         deleted_at: '2025-06-10T22:16:02Z'
@@ -5671,6 +6127,14 @@ components:
           description: Turns the cluster's built-in container registry on or off, which reconciles the cluster. Turning it off is refused while it is the cluster's default registry or applications of the cluster use it, and keeps its stored images for when it is turned on again. The change is refused while another operation of the cluster is in progress.
         default_registry:
           $ref: '#/components/schemas/cluster_default_registry_input'
+        default_storage_location:
+          type: object
+          additionalProperties: false
+          description: Sets the storage location where the cluster's databases write their backups, unless they pick another, from their next deployment. Leave storage_location_id out to remove it.
+          properties:
+            storage_location_id:
+              type: string
+              format: uuid
         agent_auto_upgrade:
           type: boolean
           description: Turns the automatic upgrade of the cluster's agent on or off. It takes effect at the next reconcile.
@@ -5684,22 +6148,52 @@ components:
           description: Sets the pool builds run on when their source chooses none, one of the cluster's pools; an empty string removes it.
       example:
         name: my-production-cluster
-    cluster_backup_destination:
+    storage_location:
       type: object
-      description: Where the cluster's databases write their backups. The keys are never returned.
+      description: A bucket of the organization where Kapten writes durable data, such as database backups. The keys are never returned.
+      required:
+        - id
+        - name
+        - kind
+        - s3
+        - created_at
+        - updated_at
       properties:
+        id:
+          $ref: '#/components/schemas/uuid'
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - s3
+          description: How Kapten reaches the bucket. `s3` is an S3-compatible bucket reached with keys.
         s3:
-          $ref: '#/components/schemas/s3_backup_destination'
+          allOf:
+            - $ref: '#/components/schemas/storage_location_s3'
+          nullable: true
+          description: The bucket, for the s3 kind.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
       example:
+        id: 3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b
+        name: Production backups
+        kind: s3
         s3:
           endpoint: https://s3.fr-par.scw.cloud
           bucket: my-backups
           region: fr-par
           uri_style: host
           verify_tls: true
-    s3_backup_destination:
+        created_at: '2026-12-15T10:00:00Z'
+        updated_at: '2026-12-15T10:00:00Z'
+    storage_location_s3:
       type: object
-      description: An S3-compatible bucket. Each database writes under its own prefix.
+      description: An S3-compatible bucket. Each usage writes under its own prefix.
       required:
         - endpoint
         - bucket
@@ -5711,7 +6205,7 @@ components:
           description: The http or https URL of the S3 API, without a path.
         bucket:
           type: string
-          description: The bucket backups are written to.
+          description: The bucket Kapten writes to.
         region:
           type: string
           description: The bucket's region, when the store needs one.
@@ -5726,50 +6220,6 @@ components:
       enum:
         - host
         - path
-    set_cluster_backup_destination_dto:
-      type: object
-      required:
-        - s3
-      properties:
-        s3:
-          type: object
-          required:
-            - endpoint
-            - bucket
-          properties:
-            endpoint:
-              type: string
-              minLength: 1
-              description: The http or https URL of the S3 API, without a path.
-            bucket:
-              type: string
-              minLength: 1
-              description: The bucket backups are written to.
-            region:
-              type: string
-              description: The bucket's region, when the store needs one.
-            uri_style:
-              $ref: '#/components/schemas/s3_uri_style'
-            verify_tls:
-              type: boolean
-              default: true
-              description: Whether the endpoint's TLS certificate is verified.
-            access_key_id:
-              type: string
-              description: The access key. Leave it out with the secret key to keep the stored keys.
-            secret_access_key:
-              type: string
-              format: password
-              description: The secret key. Leave it out with the access key to keep the stored keys.
-      example:
-        s3:
-          endpoint: https://s3.fr-par.scw.cloud
-          bucket: my-backups
-          region: fr-par
-          uri_style: host
-          verify_tls: true
-          access_key_id: SCWXXXXXXXXXXXXXXXXX
-          secret_access_key: 00000000-0000-0000-0000-000000000000
     cluster_network:
       type: object
       required:
@@ -5948,7 +6398,7 @@ components:
       properties:
         query:
           type: string
-          description: The user-provided LogsQL query fragment.
+          description: A LogsQL filter, such as `*` for every entry or `error`, combined with the scope's own. Without a `_time` filter, such as `_time:15m`, it reads the last hour.
         limit:
           type: integer
           format: int32
@@ -9129,6 +9579,440 @@ components:
       properties:
         component_run:
           $ref: '#/components/schemas/component_run'
+    terraform:
+      type: object
+      required:
+        - id
+        - organization_id
+        - project_id
+        - cluster_id
+        - environment_id
+        - s_id
+        - name
+        - source
+        - engine
+        - variables
+        - approval
+        - identity
+        - service_account
+        - timeout_seconds
+        - cpu_milli
+        - memory_mib
+        - created_at
+        - updated_at
+        - resource_state
+        - state
+      properties:
+        id:
+          $ref: '#/components/schemas/uuid'
+        organization_id:
+          $ref: '#/components/schemas/uuid'
+        project_id:
+          $ref: '#/components/schemas/uuid'
+        cluster_id:
+          $ref: '#/components/schemas/uuid'
+        environment_id:
+          $ref: '#/components/schemas/uuid'
+        s_id:
+          type: string
+          description: Short identifier for the component.
+        name:
+          type: string
+        description:
+          type: string
+        source:
+          $ref: '#/components/schemas/terraform_source'
+        engine:
+          $ref: '#/components/schemas/terraform_engine_version'
+        variables:
+          $ref: '#/components/schemas/terraform_variables'
+        approval:
+          $ref: '#/components/schemas/terraform_approval'
+        identity:
+          $ref: '#/components/schemas/terraform_identity'
+        service_account:
+          $ref: '#/components/schemas/terraform_service_account'
+        timeout_seconds:
+          type: integer
+          format: int64
+          description: Longest time a plan or apply may run, in seconds.
+        cpu_milli:
+          type: integer
+          format: int64
+          description: CPU reserved for the runner, in thousandths of a core.
+        memory_mib:
+          type: integer
+          format: int64
+          description: Memory reserved for the runner, in MiB.
+        pool:
+          type: string
+          description: Workload pool the runs go to. Absent for the cluster's default.
+        storage_location_id:
+          description: Storage location chosen to keep the state. Absent for the cluster's default location, or the cluster itself without one.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+        state:
+          $ref: '#/components/schemas/terraform_state'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_run_id:
+          $ref: '#/components/schemas/uuid'
+          nullable: true
+        last_run_status:
+          $ref: '#/components/schemas/component_deployment_state'
+          nullable: true
+        resource_state:
+          $ref: '#/components/schemas/component_resource_state'
+    create_terraform:
+      type: object
+      required:
+        - name
+        - source
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Name of the component, unique in its environment.
+        description:
+          type: string
+        source:
+          $ref: '#/components/schemas/terraform_source'
+        engine:
+          $ref: '#/components/schemas/terraform_engine_version_input'
+        variables:
+          $ref: '#/components/schemas/terraform_variables'
+        approval:
+          $ref: '#/components/schemas/terraform_approval'
+        identity:
+          $ref: '#/components/schemas/terraform_identity'
+        timeout_seconds:
+          type: integer
+          format: int64
+          minimum: 300
+          maximum: 14400
+          description: Longest time a plan or apply may run, in seconds. 3600 when omitted.
+        cpu_milli:
+          type: integer
+          format: int64
+          minimum: 100
+          maximum: 4000
+          description: CPU reserved for the runner, in thousandths of a core. 500 when omitted.
+        memory_mib:
+          type: integer
+          format: int64
+          minimum: 256
+          maximum: 8192
+          description: Memory reserved for the runner, in MiB. 512 when omitted.
+        pool:
+          type: string
+          description: Workload pool the runs go to. The cluster's default when omitted.
+        storage_location_id:
+          description: Storage location that keeps the state. The cluster's default location when omitted.
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+    update_terraform:
+      type: object
+      description: The fields of a Terraform component to change. Variables, when set, replace every variable.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: \S
+        description:
+          type: string
+        source:
+          $ref: '#/components/schemas/terraform_source'
+        engine:
+          $ref: '#/components/schemas/terraform_engine_version_input'
+        variables:
+          $ref: '#/components/schemas/terraform_variables'
+        approval:
+          $ref: '#/components/schemas/terraform_approval'
+        identity:
+          $ref: '#/components/schemas/terraform_identity'
+        timeout_seconds:
+          type: integer
+          format: int64
+          minimum: 300
+          maximum: 14400
+        cpu_milli:
+          type: integer
+          format: int64
+          minimum: 100
+          maximum: 4000
+        memory_mib:
+          type: integer
+          format: int64
+          minimum: 256
+          maximum: 8192
+        pool:
+          type: string
+          description: Workload pool the runs go to. Empty selects the cluster's default.
+        storage_location_id:
+          description: Storage location that keeps the state; the nil UUID selects the cluster's default location. The next run moves the state there.
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+    unlock_terraform:
+      type: object
+      description: The state lock to release.
+      required:
+        - lock_id
+      properties:
+        lock_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The lock the component's latest run reported.
+    terraform_state:
+      type: object
+      description: Where the component's state is, and what it manages.
+      required:
+        - location
+        - resources
+        - resources_truncated
+      properties:
+        location:
+          type: string
+          enum:
+            - cluster
+            - storage_location
+          description: 'Where the state is. In the cluster, it is a Secret of the component''s namespace, lost with the cluster: pick a storage location to keep it safe.'
+        storage_location_id:
+          description: The storage location that holds the state, when location is storage_location.
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/uuid'
+        resources:
+          type: array
+          description: Addresses of the resources the state managed when a run last read it, sorted.
+          items:
+            type: string
+        resources_truncated:
+          type: boolean
+          description: True when the state manages more resources than listed.
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a run last read the state. Absent before any run did.
+    terraform_source:
+      type: object
+      description: Where the module comes from. Set exactly one of github and module.
+      properties:
+        github:
+          $ref: '#/components/schemas/terraform_github_source'
+        module:
+          $ref: '#/components/schemas/terraform_module_source'
+    terraform_github_source:
+      type: object
+      description: A directory of a repository of a GitHub installation, at the head of a branch.
+      required:
+        - installation_id
+        - repository_id
+        - branch
+      properties:
+        installation_id:
+          $ref: '#/components/schemas/uuid'
+        repository_id:
+          type: string
+          description: GitHub repository identifier.
+        branch:
+          type: string
+          minLength: 1
+        path:
+          type: string
+          description: Directory of the module in the repository. The root when omitted.
+    terraform_module_source:
+      type: object
+      description: 'A published module: a registry address such as hashicorp/consul/aws with an exact version, or a Git URL pinned with ?ref=, such as git::https://example.com/modules.git//vpc?ref=v1.2.0.'
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          minLength: 1
+        version:
+          type: string
+          description: Exact version of a registry module. Not set for a Git URL.
+    terraform_engine:
+      type: object
+      description: An engine that runs Terraform components.
+      required:
+        - name
+        - display_name
+        - versions
+        - default_version
+      properties:
+        name:
+          $ref: '#/components/schemas/terraform_engine_name'
+        display_name:
+          type: string
+        versions:
+          type: array
+          description: Versions Kapten supports, oldest first.
+          items:
+            type: string
+        default_version:
+          type: string
+          description: Version a new component runs when none is chosen.
+    terraform_engine_name:
+      type: string
+      description: Binary that runs the module. Kapten does not ship Terraform; the runner downloads it from HashiCorp.
+      enum:
+        - opentofu
+        - terraform
+    terraform_engine_version:
+      type: object
+      required:
+        - name
+        - version
+      properties:
+        name:
+          $ref: '#/components/schemas/terraform_engine_name'
+        version:
+          type: string
+          description: Exact engine version, such as 1.13.11.
+    terraform_engine_version_input:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          $ref: '#/components/schemas/terraform_engine_name'
+        version:
+          type: string
+          description: Exact engine version. The engine's newest supported version when omitted.
+    terraform_approval:
+      type: string
+      description: 'Which plans wait for approval: auto applies every plan, destructive holds plans that destroy or replace a resource, always holds every plan with changes.'
+      enum:
+        - auto
+        - destructive
+        - always
+    terraform_variables:
+      type: object
+      description: Values of the module's input variables, by name. Each value keeps its JSON type.
+      additionalProperties:
+        x-go-type: stdjson.RawMessage
+        x-go-type-import:
+          path: encoding/json
+          name: stdjson
+    terraform_identity:
+      type: object
+      additionalProperties: false
+      description: The cloud identity the component's runs use, through its ServiceAccount. Set at most one; an empty object removes it.
+      properties:
+        aws_role_arn:
+          type: string
+          description: An IAM role that trusts the cluster's OIDC provider for the component's ServiceAccount (IRSA).
+          example: arn:aws:iam::123456789012:role/network
+        gcp_service_account:
+          type: string
+          description: A Google service account bound to the component's ServiceAccount (Workload Identity).
+          example: network@acme-prod.iam.gserviceaccount.com
+    terraform_service_account:
+      type: object
+      required:
+        - name
+        - namespace
+        - subject
+      description: The Kubernetes ServiceAccount the component's runs use. A cloud role trusts its subject only.
+      properties:
+        name:
+          type: string
+        namespace:
+          type: string
+        subject:
+          type: string
+          description: The subject of the ServiceAccount's tokens.
+          example: system:serviceaccount:6f1c2a7e-5d0e-4c43-9a38-0e5d2c7d9b11:kterraform-1b7f0c55-8a43-4f4e-9b5d-3c9d0d3c2e10
+    terraform_inspection:
+      type: object
+      description: What one revision of a Terraform component's module declares.
+      required:
+        - id
+        - status
+        - message
+        - variables
+        - outputs
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - pending
+            - succeeded
+            - failed
+          description: pending until the cluster read the module.
+        message:
+          type: string
+          nullable: true
+          description: Why the inspection failed.
+        variables:
+          type: array
+          items:
+            $ref: '#/components/schemas/terraform_module_variable'
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/terraform_module_output'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    terraform_module_variable:
+      type: object
+      description: An input variable of a module.
+      required:
+        - name
+        - type
+        - description
+        - required
+        - sensitive
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: The type constraint as written, such as list(string). Empty accepts any value.
+        description:
+          type: string
+        default:
+          description: The default value. Absent for a required or sensitive variable.
+        required:
+          type: boolean
+        sensitive:
+          type: boolean
+    terraform_module_output:
+      type: object
+      description: An output of a module.
+      required:
+        - name
+        - description
+        - sensitive
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        sensitive:
+          type: boolean
     healthcheck:
       type: object
       description: Configuration object for health check probes including readiness and liveness probe settings
@@ -9302,6 +10186,7 @@ components:
         - KHelm
         - KDatabase
         - KCache
+        - KTerraform
         - KBucket
     component:
       type: object
@@ -9481,11 +10366,12 @@ components:
           nullable: true
     component_deployment_state:
       type: string
-      description: Deployment state for a component resource.
+      description: Deployment state for a component resource. NEEDS_APPROVAL is a Terraform run whose plan waits for approval.
       enum:
         - QUEUED
         - SCHEDULED
         - RUNNING
+        - NEEDS_APPROVAL
         - RETRYING
         - SUCCEEDED
         - FAILED
@@ -11832,6 +12718,109 @@ components:
               type: string
               description: Scaleway region hosting the registry.
       description: Create a Scaleway container registry.
+    create_storage_location_s3:
+      type: object
+      additionalProperties: false
+      required:
+        - endpoint
+        - bucket
+        - access_key_id
+        - secret_access_key
+      properties:
+        endpoint:
+          type: string
+          minLength: 1
+          description: The http or https URL of the S3 API, without a path.
+        bucket:
+          type: string
+          minLength: 1
+          description: The bucket Kapten writes to.
+        region:
+          type: string
+          description: The bucket's region, when the store needs one.
+        uri_style:
+          $ref: '#/components/schemas/s3_uri_style'
+        verify_tls:
+          type: boolean
+          default: true
+          description: Whether the endpoint's TLS certificate is verified.
+        access_key_id:
+          type: string
+          minLength: 1
+          description: The access key.
+        secret_access_key:
+          type: string
+          minLength: 1
+          format: password
+          description: The secret key.
+    create_storage_location:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - s3
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: \S
+        s3:
+          $ref: '#/components/schemas/create_storage_location_s3'
+      example:
+        name: Production backups
+        s3:
+          endpoint: https://s3.fr-par.scw.cloud
+          bucket: my-backups
+          region: fr-par
+          uri_style: host
+          verify_tls: true
+          access_key_id: SCWXXXXXXXXXXXXXXXXX
+          secret_access_key: 00000000-0000-0000-0000-000000000000
+    storage_location_s3_input:
+      type: object
+      additionalProperties: false
+      required:
+        - endpoint
+        - bucket
+      properties:
+        endpoint:
+          type: string
+          minLength: 1
+          description: The http or https URL of the S3 API, without a path.
+        bucket:
+          type: string
+          minLength: 1
+          description: The bucket Kapten writes to.
+        region:
+          type: string
+          description: The bucket's region, when the store needs one.
+        uri_style:
+          $ref: '#/components/schemas/s3_uri_style'
+        verify_tls:
+          type: boolean
+          default: true
+          description: Whether the endpoint's TLS certificate is verified.
+        access_key_id:
+          type: string
+          description: The access key. Leave it out with the secret key to keep the stored keys.
+        secret_access_key:
+          type: string
+          format: password
+          description: The secret key. Leave it out with the access key to keep the stored keys.
+    update_storage_location:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: \S
+        s3:
+          $ref: '#/components/schemas/storage_location_s3_input'
+      example:
+        name: Production backups
     component_run_github_build:
       type: object
       description: Immutable GitHub source and produced artifact evidence for a GitHub-backed component run.
@@ -12333,6 +13322,78 @@ components:
       properties:
         component_run:
           $ref: '#/components/schemas/component_run'
+    terraform_operation:
+      type: string
+      description: What a run does with the module.
+      enum:
+        - plan
+        - apply
+        - destroy
+        - force-unlock
+    terraform_plan:
+      type: object
+      description: What a run's plan adds, changes, replaces and destroys.
+      required:
+        - add
+        - change
+        - replace
+        - destroy
+        - addresses
+        - truncated
+      properties:
+        add:
+          type: integer
+        change:
+          type: integer
+        replace:
+          type: integer
+        destroy:
+          type: integer
+        addresses:
+          type: object
+          description: The resource addresses by action (create, update, replace, delete). Some are left out of a large plan.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        truncated:
+          type: boolean
+          description: Some addresses were left out.
+    terraform_plan_approval:
+      type: string
+      description: 'What became of a plan that waited for approval: pending until someone approves or rejects it, expired after 24 hours, superseded by a newer run, or canceled with its run.'
+      enum:
+        - pending
+        - approved
+        - rejected
+        - expired
+        - superseded
+        - canceled
+    terraform_run:
+      allOf:
+        - $ref: '#/components/schemas/component_run'
+        - type: object
+          required:
+            - operation
+            - plan
+            - approval
+          properties:
+            operation:
+              $ref: '#/components/schemas/terraform_operation'
+            plan:
+              description: The run's plan, once it planned.
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/terraform_plan'
+            approval:
+              description: Set once the run's plan waited for approval.
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/terraform_plan_approval'
+            lock_id:
+              type: string
+              nullable: true
+              description: 'On a failed run, the state lock that a stopped run left and that kept this run from the state: release it with the unlock action. On a force-unlock, the lock it releases.'
     environment_usage:
       type: object
       required:
@@ -12426,3 +13487,21 @@ components:
       description: Safe retry delay in seconds or an HTTP date when known.
       schema:
         type: string
+x-cli-groups:
+  applications: Deploy and run long-running applications
+  buckets: Create and manage object storage buckets
+  caches: Create and manage caches
+  cloud-credentials: Manage cloud provider credentials
+  clusters: Connect and manage Kubernetes clusters
+  components: List the components of an environment and read their logs
+  container-registries: Manage the registries Kapten pulls images from and pushes builds to
+  databases: Create and manage databases
+  environments: Create and manage the environments of a project, and read their logs
+  jobs: Run and schedule jobs
+  pipelines: Build and run deployment pipelines
+  projects: Create and manage projects
+  secrets: Manage the secrets of projects, environments and components
+  storage-locations: Manage the buckets where Kapten writes backups and Terraform state
+  terraform: Run Terraform and OpenTofu modules in an environment's cluster
+  usage: Show environment usage for billing
+  variables: Manage the variables of projects, environments and components
