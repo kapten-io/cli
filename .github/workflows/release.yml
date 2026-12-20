@@ -1,11 +1,15 @@
 name: Release
 
-# "Run workflow" on main releases main's head as the next version, picked
-# from the commit titles since the latest release (scripts/release-next):
-# builds the archives, signs a packslip manifest of them, publishes them as a
-# GitHub release tagged vX.Y.Z, then on npm, and installs the published
-# release with mise and npx.
+# Every push to main, and "Run workflow" on main, releases main's head as the
+# next version, picked from the commit titles since the latest release
+# (scripts/release-next): builds the archives, signs a packslip manifest of
+# them, publishes them as a GitHub release tagged vX.Y.Z, then on npm, and
+# installs the published release with mise and npx. A push that ships
+# nothing (only ci, docs, test or style commits since the latest release)
+# releases nothing.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -15,29 +19,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the version comes from the commits since the latest release
+          persist-credentials: false
+
+      # A push with nothing to ship ends here; Run workflow fails instead
+      - name: Pick the version
+        id: version
+        run: |
+          if ! version="$(./scripts/release-next)"; then
+            [[ "$GITHUB_EVENT_NAME" == push ]] || exit 1
+            echo "Nothing to release" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "tag=v$version" >>"$GITHUB_OUTPUT"
+
   build:
     name: Build
-    if: github.ref == 'refs/heads/main'
+    needs: version
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
+      tag: ${{ needs.version.outputs.tag }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_YES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the version and notes come from the commits since the latest release
+          fetch-depth: 0 # the notes come from the commits since the latest release
           persist-credentials: false
-
-      - name: Pick the version
-        id: version
-        run: |
-          version="$(./scripts/release-next)"
-          echo "tag=v$version" >>"$GITHUB_OUTPUT"
 
       - uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
 
@@ -45,7 +70,7 @@ jobs:
 
       - name: Build the archives
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           ./scripts/release-build "$TAG"
           ./scripts/release-notes "$TAG" >dist/notes.md

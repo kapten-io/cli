@@ -389,15 +389,15 @@ backend behavior, multi-page aggregation, or production OAuth interoperability.
 
 ## Releases
 
-Releases are SemVer versions, tagged `vX.Y.Z` on `main`. To release, run the
+Releases are SemVer versions, tagged `vX.Y.Z` on `main`. The
 [Release](https://github.com/kapten-io/cli/actions/workflows/release.yml)
-workflow on `main`: "Run workflow" in the Actions tab. It releases `main`'s
-head as the next version, picked from the commit titles since the latest
+workflow runs on every push to `main`, and on "Run workflow" in the Actions
+tab. It releases `main`'s head as the next version, picked from the commit titles since the latest
 release (`scripts/release-next`): a breaking change (`feat!:`, or a
 `BREAKING CHANGE:` footer) bumps the major version, so `feat!:` takes 0.x
 to 1.0.0, `feat:` the minor version, and any other commit but `ci:`, `docs:`,
-`test:` and `style:` the patch version. With only those, it fails: there is
-nothing to release. The workflow runs on GitHub's runners:
+`test:` and `style:` the patch version. With only those there is nothing to
+release: a push releases nothing, Run workflow fails. The workflow runs on GitHub's runners:
 
 1. **Build**: runs the quality gate again, cross-compiles `kapten` and the
    Restish MCP helper pinned in `go.mod` for darwin, linux and windows on amd64
