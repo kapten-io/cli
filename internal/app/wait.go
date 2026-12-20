@@ -210,6 +210,12 @@ func (r followedRun) ended() bool {
 }
 
 // pollInterval is the wait between two reads of a followed run.
+// FollowsRun reports whether "kapten <group> <command>" follows the run it
+// starts until it ends, unless --detach is given.
+func FollowsRun(group, command string) bool {
+	return waitCommands()[group+" "+command]
+}
+
 var pollInterval = 2 * time.Second
 
 // deployAndWait runs a command that starts a run, then follows the run.

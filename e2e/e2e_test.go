@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kapten-io/cli/internal/app"
 	"github.com/kapten-io/cli/internal/mockauth"
 	"github.com/kapten-io/cli/internal/mockengine"
 	"github.com/kapten-io/cli/internal/mockserver"
@@ -401,6 +402,10 @@ func TestEveryResourceCommand(t *testing.T) {
 		args := append([]string{op.Groups[0], op.Command}, op.Args...)
 		args = append(args, op.QueryFlags()...)
 		args = append(args, "-o", "json")
+		// One request per command: following the run is tested in internal/app
+		if app.FollowsRun(op.Groups[0], op.Command) {
+			args = append(args, "--detach")
+		}
 		if op.Body != nil {
 			args = append(args, string(op.Body))
 		}
