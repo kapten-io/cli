@@ -93,32 +93,57 @@ func TestWithPaginatedOutputDefaults(t *testing.T) {
 		{
 			name: "list command",
 			args: []string{"projects", "list"},
-			want: []string{"projects", "list", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "name,id,description"},
+			want: []string{"projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "name,id,description"},
 		},
 		{
 			name: "cluster list",
 			args: []string{"clusters", "list"},
-			want: []string{"clusters", "list", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "name,id,cloud_provider,state"},
+			want: []string{"clusters", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "name,id,cloud_provider,state"},
 		},
 		{
 			name: "list subresource command",
 			args: []string{"applications", "list-runs", "project", "environment", "application"},
-			want: []string{"applications", "list-runs", "project", "environment", "application", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "component_name,id,status,action,trigger,started_at,finished_at,message"},
+			want: []string{"applications", "list-runs", "project", "environment", "application", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table", "--rsh-columns", "component_name,id,status,action,trigger,started_at,finished_at,message"},
 		},
 		{
 			name: "explicit columns override defaults",
 			args: []string{"projects", "list", "--rsh-columns=name,id"},
-			want: []string{"projects", "list", "--rsh-columns=name,id", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table"},
+			want: []string{"projects", "list", "--rsh-columns=name,id", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", paginatedRecordsFilter, "--rsh-output-format", "table"},
 		},
 		{
 			name: "explicit JSON preserves response envelope",
 			args: []string{"projects", "list", "-o", "json"},
-			want: []string{"projects", "list", "-o", "json"},
+			want: []string{"projects", "list", "-o", "json", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)},
 		},
 		{
 			name: "explicit filter is preserved",
 			args: []string{"projects", "list", "--rsh-filter=body.records.{id,name}"},
-			want: []string{"projects", "list", "--rsh-filter=body.records.{id,name}"},
+			want: []string{"projects", "list", "--rsh-filter=body.records.{id,name}", "--rsh-collect", "--rsh-max-pages", "0"},
+		},
+		{
+			name: "a page cap asked for is kept",
+			args: []string{"projects", "list", "--rsh-max-pages", "3", "-o", "json"},
+			want: []string{"projects", "list", "--rsh-max-pages", "3", "-o", "json", "--rsh-collect", "--rsh-filter", collectedPagesFilter(10)},
+		},
+		{
+			name: "the page size asked for names the next page",
+			args: []string{"projects", "list", "--page-limit=5", "--rsh-max-pages", "2", "-o", "json"},
+			want: []string{"projects", "list", "--page-limit=5", "--rsh-max-pages", "2", "-o", "json", "--rsh-collect", "--rsh-filter", collectedPagesFilter(5)},
+		},
+		{
+			name: "leading global flags",
+			args: []string{"-o", "json", "projects", "list"},
+			want: []string{"-o", "json", "projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)},
+		},
+		{
+			name: "a page asked for after leading global flags",
+			args: []string{"-o", "json", "projects", "list", "--page-number", "2"},
+			want: []string{"-o", "json", "projects", "list", "--page-number", "2", "--rsh-no-paginate"},
+		},
+		{
+			name: "a page asked for is the only one fetched",
+			args: []string{"projects", "list", "--page-number", "2", "-o", "json"},
+			want: []string{"projects", "list", "--page-number", "2", "-o", "json", "--rsh-no-paginate"},
 		},
 		{
 			name: "list returned whole keeps its envelope",
@@ -146,9 +171,10 @@ func TestWithPaginatedOutputDefaultsHonorsEnvironment(t *testing.T) {
 	t.Setenv("RSH_OUTPUT_FORMAT", "yaml")
 	t.Setenv("RSH_FILTER", "")
 	args := []string{"projects", "list"}
+	want := []string{"projects", "list", "--rsh-collect", "--rsh-max-pages", "0", "--rsh-filter", collectedPagesFilter(10)}
 
-	if got := withPaginatedOutputDefaults(args); !reflect.DeepEqual(got, args) {
-		t.Fatalf("withPaginatedOutputDefaults() = %#v, want %#v", got, args)
+	if got := withPaginatedOutputDefaults(args); !reflect.DeepEqual(got, want) {
+		t.Fatalf("withPaginatedOutputDefaults() = %#v, want %#v", got, want)
 	}
 }
 
