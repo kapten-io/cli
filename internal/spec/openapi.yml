@@ -1033,6 +1033,46 @@ paths:
                 $ref: '#/components/schemas/component_metrics_response'
         default:
           $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the cluster's recent node and scheduling events
+      description: 'The Kubernetes events of the last hour that say why pods wait or nodes are missing, read on demand from the cluster through its agent: pods no node can take (`FailedScheduling`, from the scheduler or from Karpenter, whose message says when a pool is at its limit), nodes no longer ready (`NodeNotReady`), pods the kubelet evicted (`Evicted`), and, on a cluster whose pools Karpenter runs, nodes it could not launch, for an AWS quota among other reasons (`InsufficientCapacityError`), and pools no instance type fits (`NoCompatibleInstanceTypes`). Events of other reasons are not returned. Newest first, at most 100 of each reason. An hour is as long as Kubernetes keeps events by default. Answers 503 when the cluster''s agent is not connected, and 409 when it is out of date and cannot report events. Requires cluster-read permission.'
+      operationId: listClusterEvents
+      x-cli-name: events
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: The cluster's recent node and scheduling events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_events'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/waiting-pods:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the pods that wait for a node, and why
+      description: The cluster's pods that no node can take now, read on demand from its metrics through its agent, each with since when it waits, what it requests and the newest `FailedScheduling` event of the scheduler and of Karpenter, as they wrote it. On a cluster that runs Karpenter, also the NodePools at their limit, as Karpenter names them on a waiting pod, and, on a cluster Kapten created on AWS, the nodes AWS refused in the last 6 minutes, each with its Spot pool, for a quota among other reasons, whatever pod they were for. The events are read only when pods wait; when they cannot be, the pods come without reasons and `reasons` says why. The room each pool has left, with its Spot pools' limits, is in the nodes list, to compare with what a pod requests. Answers 503 when the cluster's agent is not connected. Requires cluster-read permission.
+      operationId: listClusterWaitingPods
+      x-cli-name: waiting-pods
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: The pods that wait for a node now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/waiting_pods'
+        default:
+          $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/install:
     post:
       summary: Install Kapten's platform in a connected cluster
@@ -2233,7 +2273,7 @@ paths:
   /project/{project_id}/environment/{environment_id}/component/{component_id}/metrics:
     get:
       summary: Query component metrics
-      description: Returns the component's metric panels over a time range, read on demand from the metrics store of the component's cluster through Kapten's agent. The panels depend on the component's kind.
+      description: Returns the component's metric panels over a time range, read on demand from the metrics store of the component's cluster through Kapten's agent. Applications, jobs, caches and in-cluster databases have CPU, memory, network and restart panels, and all but jobs a ready replicas panel. A job's points are the highest values within each step. Buckets and Terraform components have no panel, and a managed database no sample.
       operationId: queryComponentMetrics
       x-cli-ignore: true
       tags:
@@ -2250,6 +2290,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/component_metrics_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/component/{component_id}/waiting-pods:
+    get:
+      summary: List the component's pods that wait for a node, and why
+      description: 'The component''s pods that no node of its cluster can take now, each with the newest `FailedScheduling` event of the scheduler and of Karpenter, as they wrote it. Image builds are left out. NodePools at their limit and refused nodes are the cluster''s: they are listed only by the cluster''s waiting pods. Each pod says since when it waits and what it requests, as set on the pod, which can differ from the component''s saved resources until they are deployed. The room its pool has left is in the cluster''s nodes list. Meant for applications and jobs: the pods of a database or a cache may not carry the component''s labels, so its list can be empty while they wait, and the cluster''s waiting pods list every pod. Answers 503 when the cluster''s agent is not connected.'
+      operationId: listComponentWaitingPods
+      x-cli-name: waiting-pods
+      tags:
+        - components
+        - component
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/component_id'
+      responses:
+        '200':
+          description: The component's pods that wait for a node now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/waiting_pods'
         default:
           $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/pipelines:
@@ -12819,6 +12881,37 @@ components:
         evictions:
           type: integer
           description: The pods the kubelet evicted from the node within the range. A pod evicted before it, and still there, is not counted.
+    cluster_spot_pool:
+      type: object
+      description: One Spot pool of a created cluster, the Karpenter NodePool that launches its nodes, with its caps and what Karpenter has provisioned against them.
+      required:
+        - name
+        - architecture
+        - limit_cpu
+        - limit_memory_bytes
+      properties:
+        name:
+          type: string
+          description: The NodePool's name.
+        architecture:
+          type: string
+          description: amd64 or arm64.
+        limit_cpu:
+          type: number
+          format: double
+          description: The cores Karpenter may provision for it.
+        limit_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory Karpenter may provision for it.
+        provisioned_cpu:
+          type: number
+          format: double
+          description: 'The cores Karpenter has provisioned for it, the total it holds against limit_cpu: the full capacity of the nodes it runs or is launching for it, whole instances whatever their pods reserve, without the nodes it is removing. Karpenter refuses a node that would take it past the limit, so a pool can be full below it. Absent while the cluster''s agent is out of date, or before Karpenter has counted the pool.'
+        provisioned_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory Karpenter has provisioned for it, as provisioned_cpu counts.
     cluster_pool_nodes:
       type: object
       required:
@@ -12828,6 +12921,7 @@ components:
         - cpu
         - memory
         - pods
+        - spot_pools
       properties:
         name:
           type: string
@@ -12858,6 +12952,11 @@ components:
         fixed_nodes:
           type: integer
           description: The nodes a created cluster's On-Demand pools of this name keep.
+        spot_pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_spot_pool'
+          description: 'A created cluster''s Spot pools of this name, each with its own caps: build pools share one name, one per architecture. Empty for a connected cluster and for On-Demand pools.'
     cluster_node_total:
       type: object
       required:
@@ -12902,6 +13001,195 @@ components:
         waiting_pods:
           type: integer
           description: 'The pods no node can take now, which wait to be scheduled: short of room, or kept off every node by a cordon, taints or a selector.'
+    cluster_event_object:
+      type: object
+      description: The object the event is about.
+      required:
+        - kind
+        - name
+      properties:
+        kind:
+          type: string
+          description: Pod, Node, NodeClaim or NodePool.
+        namespace:
+          type: string
+          description: Absent for an object without one, as a node.
+        name:
+          type: string
+    cluster_event:
+      type: object
+      required:
+        - reason
+        - message
+        - object
+        - reporter
+        - count
+        - last_seen_at
+      properties:
+        reason:
+          type: string
+          enum:
+            - FailedScheduling
+            - NodeNotReady
+            - Evicted
+            - InsufficientCapacityError
+            - NoCompatibleInstanceTypes
+        message:
+          type: string
+          description: As Kubernetes or Karpenter wrote it, to show as plain text.
+        object:
+          $ref: '#/components/schemas/cluster_event_object'
+        reporter:
+          type: string
+          description: The component that wrote it, such as default-scheduler, kubelet or karpenter.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          description: How many times it happened.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    cluster_events:
+      type: object
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_event'
+          description: Newest first.
+    waiting_pod_component:
+      type: object
+      description: The service the pod runs. Absent for a pod Kapten does not run, or whose service is not one of the cluster's.
+      required:
+        - project_id
+        - environment_id
+        - component_id
+        - name
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        environment_id:
+          type: string
+          format: uuid
+        component_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The service's name.
+    waiting_reason:
+      type: object
+      required:
+        - reporter
+        - message
+        - count
+        - last_seen_at
+      properties:
+        reporter:
+          type: string
+          description: Who wrote it, such as default-scheduler or karpenter.
+        message:
+          type: string
+          description: As the scheduler or Karpenter wrote it, to show as plain text.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          description: How many times it happened.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    waiting_pod:
+      type: object
+      required:
+        - namespace
+        - name
+        - reasons
+      properties:
+        namespace:
+          type: string
+        name:
+          type: string
+        component:
+          $ref: '#/components/schemas/waiting_pod_component'
+        waiting_since:
+          type: string
+          format: date-time
+          description: 'When the pod was created, as Kubernetes records it: a pod no node took has waited since then. Absent when it could not be read.'
+        requested_cpu:
+          type: number
+          format: double
+          description: 'The CPU it requests, in cores, as set on its containers: the larger of its containers'' sum and its largest init container. An estimate of what the scheduler needs: a native sidecar counts as an ordinary init container, and pod overhead and requests set on the pod itself are left out, so the scheduler can need more. Absent when it could not be read.'
+        requested_memory_bytes:
+          type: integer
+          format: int64
+          description: 'The memory it requests, in bytes, as set on its containers: the larger of its containers'' sum and its largest init container. An estimate of what the scheduler needs: a native sidecar counts as an ordinary init container, and pod overhead and requests set on the pod itself are left out, so the scheduler can need more. Absent when it could not be read.'
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/waiting_reason'
+          description: 'Its newest `FailedScheduling` of each reporter, newest first: the scheduler''s, and Karpenter''s on a cluster that runs it. Empty while neither has written one in the last hour, when `reasons` is not `known`, or when the pod''s newest one is older than the newest 100 `FailedScheduling` events of the cluster, the most its agent reads: on a cluster where many pods wait, an empty list does not mean nothing was said.'
+    node_refusal:
+      type: object
+      required:
+        - node_claim
+        - message
+        - last_seen_at
+      properties:
+        node_claim:
+          type: string
+          description: The NodeClaim Karpenter could not launch.
+        spot_pool:
+          type: string
+          description: 'The Spot pool it was for, as the nodes list names it. Karpenter deletes a refused NodeClaim and names no pool on its event, but names the NodeClaim after its pool: the pool is the cluster''s Spot pool whose name, a hyphen and 5 characters Kubernetes adds, makes the NodeClaim''s. Absent when none does.'
+        message:
+          type: string
+          description: As Karpenter wrote it, with AWS's error codes and messages, such as `VcpuLimitExceeded` for the vCPU quota, to show as plain text.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    waiting_pods:
+      type: object
+      required:
+        - cluster_id
+        - pods
+        - full_pools
+        - refusals
+        - reasons
+      properties:
+        cluster_id:
+          type: string
+          format: uuid
+          description: The cluster the pods wait in.
+        pods:
+          type: array
+          items:
+            $ref: '#/components/schemas/waiting_pod'
+          description: By namespace, then name. Empty when nothing waits.
+        full_pools:
+          type: array
+          items:
+            type: string
+          description: 'The Karpenter NodePools at their limit, named after the Spot pools that `spot_pools` of the nodes list carries: Karpenter writes every such NodePool on every pod it cannot place, whether or not the pod could run there. Empty for a component.'
+        refusals:
+          type: array
+          items:
+            $ref: '#/components/schemas/node_refusal'
+          description: 'The nodes AWS refused in the last 6 minutes, newest first, one per NodeClaim, while pods wait. A refusal for a quota names it in its message. It is not matched to the waiting pods: it may have been for a build or a pod that no longer waits. Empty for a component and for a connected cluster.'
+        reasons:
+          type: string
+          enum:
+            - known
+            - agent_out_of_date
+            - unavailable
+          description: 'Whether the events that say why could be read: `agent_out_of_date` when the cluster''s agent is too old to report them, `unavailable` when it failed to.'
     InstallClusterInput:
       type: object
       additionalProperties: false
