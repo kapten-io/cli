@@ -30,11 +30,8 @@ description = "Serve a local stand-in for auth and the Engine to try the CLI aga
 run = "go run ./cmd/kapten-mock"
 
 [tasks.build]
-description = "Build the Kapten CLI and adjacent local MCP helper"
-run = [
-  "go build -mod=readonly -o . ./cmd/kapten",
-  "go build -mod=readonly -o . github.com/rest-sh/restish/v2/cmd/restish-mcp",
-]
+description = "Build the Kapten CLI"
+run = "go build -mod=readonly -o . ./cmd/kapten"
 
 [tasks.quality]
 description = "Regenerate and verify the CLI"

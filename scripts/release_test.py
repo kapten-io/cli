@@ -157,12 +157,11 @@ class ReleaseTests(unittest.TestCase):
             if name != "checksums.txt":
                 self.assertEqual(checksums[name], hashlib.sha256((dist / name).read_bytes()).hexdigest())
         calls = [json.loads(line) for line in (self.state / "go-calls").read_text().splitlines()]
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 6)
         for target in TARGETS:
             platform, arch = target.split("_")
             suffix = ".exe" if platform == "windows" else ""
             expected = {"kapten" + suffix: b"./cmd/kapten",
-                        "restish-mcp" + suffix: b"github.com/rest-sh/restish/v2/cmd/restish-mcp",
                         "README.md": b"Synthetic CLI README\n"}
             name = f"kapten_1.2.3_{target}"
             if platform == "windows":
@@ -178,17 +177,15 @@ class ReleaseTests(unittest.TestCase):
                         if member != "README.md":
                             self.assertTrue(archive.getmember(member).mode & 0o111)
             target_calls = [call for call in calls if call["os"] == platform and call["arch"] == arch]
-            self.assertEqual(len(target_calls), 2)
-            self.assertEqual({call["args"][-1] for call in target_calls},
-                             {"./cmd/kapten", "github.com/rest-sh/restish/v2/cmd/restish-mcp"})
+            self.assertEqual(len(target_calls), 1)
+            self.assertEqual({call["args"][-1] for call in target_calls}, {"./cmd/kapten"})
             for call in target_calls:
                 self.assertEqual(Path(call["cwd"]).resolve(), self.root.resolve())
                 self.assertEqual(call["args"][0], "build")
                 self.assertIn("-mod=readonly", call["args"])
                 self.assertNotIn("@", call["args"][-1])
-                binary = "kapten" if call["args"][-1] == "./cmd/kapten" else "restish-mcp"
                 self.assertEqual(Path(call["args"][call["args"].index("-o") + 1]).resolve(),
-                                 (dist / "bin" / target / (binary + suffix)).resolve())
+                                 (dist / "bin" / target / ("kapten" + suffix)).resolve())
 
     def test_npm_packages_hold_each_platform_and_a_launcher(self):
         dist = self.base / "dist"
@@ -200,7 +197,7 @@ class ReleaseTests(unittest.TestCase):
             name = f"kapten_1.2.3_{target}"
             # A stand-in kapten that prints its platform and arguments
             files = {"kapten" + suffix: f"#!/bin/sh\necho {target} \"$@\"\n",
-                     "restish-mcp" + suffix: "#!/bin/sh\n", "README.md": "Synthetic README\n"}
+                     "README.md": "Synthetic README\n"}
             if platform == "windows":
                 archive = dist / (name + ".zip")
                 with zipfile.ZipFile(archive, "w") as output:
@@ -237,8 +234,7 @@ class ReleaseTests(unittest.TestCase):
                              (f"@kapten/cli-{node_platform}", "1.2.3", [os_], [cpu]))
             self.assertEqual(manifest["repository"]["url"], launcher["repository"]["url"])
             suffix = ".exe" if os_ == "win32" else ""
-            for binary in ("kapten", "restish-mcp"):
-                self.assertTrue(os.access(package / "bin" / (binary + suffix), os.X_OK))
+            self.assertTrue(os.access(package / "bin" / ("kapten" + suffix), os.X_OK))
 
         # A corrupted archive is not packed
         archive = dist / "kapten_1.2.3_linux_arm64.tar.gz"
@@ -267,13 +263,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn(f"no build for {current}", run.stderr)
 
-    def test_development_build_uses_adjacent_pinned_helper(self):
+    def test_development_build_uses_the_pinned_modules(self):
         config = (SCRIPTS.parent / "mise.toml").read_text()
         build = config.split("[tasks.build]\n", 1)[1].split("\n[tasks.", 1)[0]
         # A directory output lets Go add the platform's executable suffix.
         self.assertIn('"go build -mod=readonly -o . ./cmd/kapten"', build)
-        self.assertIn('"go build -mod=readonly -o . '
-                      'github.com/rest-sh/restish/v2/cmd/restish-mcp"', build)
         self.assertNotIn("go install", build)
         self.assertNotIn("@", build)
 

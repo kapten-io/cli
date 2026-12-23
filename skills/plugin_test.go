@@ -100,27 +100,21 @@ func TestEveryClientGetsTheSamePlugin(t *testing.T) {
 	if len(agentMCP.MCPServers) != 2 || len(claude.MCPServers) != 2 {
 		t.Fatalf("want the kapten and kapten-docs servers, got %v and %v", agentMCP.MCPServers, claude.MCPServers)
 	}
-	// Same command for the stdio server; same URL for the remote one, whose
-	// type each format spells its own way.
+	// The same URL, with the type that each format spells its own way.
 	for name, server := range agentMCP.MCPServers {
 		other, ok := claude.MCPServers[name]
 		if !ok {
 			t.Errorf("Claude Code's manifest has no %s server", name)
 			continue
 		}
-		switch server["type"] {
-		case "stdio":
-			if other["command"] != server["command"] || !reflect.DeepEqual(other["args"], server["args"]) {
-				t.Errorf("%s: %v in mcp.json, %v for Claude Code", name, server, other)
-			}
-		case "streamable-http":
-			if other["type"] != "http" || other["url"] != server["url"] {
-				t.Errorf("%s: %v in mcp.json, %v for Claude Code", name, server, other)
-			}
+		if server["type"] != "streamable-http" || other["type"] != "http" || other["url"] != server["url"] {
+			t.Errorf("%s: %v in mcp.json, %v for Claude Code", name, server, other)
 		}
 	}
-	if docs := agentMCP.MCPServers["kapten-docs"]; docs["url"] != "https://docs.kapten.io/mcp" {
-		t.Errorf("kapten-docs server: %v", docs)
+	for name, url := range map[string]string{"kapten": "https://mcp.kapten.io/mcp", "kapten-docs": "https://docs.kapten.io/mcp"} {
+		if server := agentMCP.MCPServers[name]; server["url"] != url {
+			t.Errorf("%s server: %v", name, server)
+		}
 	}
 
 	// The plugin's skills: kapten from skills/, kapten-docs from plugin/skills/.

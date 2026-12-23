@@ -48,10 +48,6 @@ reported="$("$work/kapten" --version)"
   echo "release-verify: kapten --version printed '$reported', not $version" >&2
   exit 1
 }
-[[ -x "$work/restish-mcp" ]] || {
-  echo "release-verify: $archive has no restish-mcp" >&2
-  exit 1
-}
 gh attestation verify "$work/$archive" --repo kapten-io/cli >/dev/null
 echo "Verified $archive and its provenance: $reported"
 
