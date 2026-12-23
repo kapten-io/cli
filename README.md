@@ -8,7 +8,7 @@ agents. Documentation: [docs.kapten.io/cli](https://docs.kapten.io/cli).
 With Homebrew, on macOS and Linux:
 
 ```bash
-brew install --cask kapten-io/tap/kapten
+brew install kapten-io/tap/kapten
 ```
 
 With [mise](https://mise.jdx.dev), which checks the release's signed
@@ -361,7 +361,11 @@ release: a push releases nothing, Run workflow fails. The workflow runs on GitHu
    [kapten-io/skills](https://github.com/kapten-io/skills), tagged with the
    same version (`scripts/release-plugin`), in the same environment and as
    the same App.
-7. **Verify**: checks the published archive against `checksums.txt` and its
+7. **Homebrew**: writes the formula of
+   [kapten-io/homebrew-tap](https://github.com/kapten-io/homebrew-tap), which
+   installs the release's archives by their digests
+   (`scripts/release-formula`), in the same environment and as the same App.
+8. **Verify**: checks the published archive against `checksums.txt` and its
    provenance, then runs the release installed with mise, which verifies the
    manifest, and with npx (`mise run release:verify -- vX.Y.Z`).
 
