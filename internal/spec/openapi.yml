@@ -89,8 +89,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/aws:
     post:
-      summary: Provision an AWS EKS control plane and fixed On-Demand pools
-      description: Atomically reserves a provisioned cluster, immutable infrastructure revision and durable create operation. The same operation creates the VPC, restricted EKS control plane, protected kapten pool and fixed On-Demand workload pools. It verifies observed AWS capacity and network configuration and leaves initialization and readiness incomplete. Same organization/action/key and request replays return the existing admission; conflicting requests return 409. Custom enrollment remains POST /cluster.
+      summary: Create a cluster on AWS
+      description: Creates an EKS cluster in the AWS account of a credential, with its VPC and its node pools, in the background. AWS bills the account for these resources. Sending the same request again with the same Idempotency-Key returns the first answer; another request with that key returns 409. To connect a cluster that already exists, create a connected cluster instead.
       operationId: provisionCluster
       x-cli-name: provision-aws
       tags:
@@ -122,7 +122,7 @@ paths:
   /cluster/{cluster_id}/destroy:
     post:
       summary: Destroy a provisioned cluster, or remove Kapten from a connected one
-      description: Requires cluster-delete permission and no dependent environments, components or active work. Admits durable cleanup; new dependent work remains blocked even if cleanup fails. The same key replays the original attempt. After a failed attempt's workflow closes, submit a new key to resume cleanup with the same revision and state. Retained user data, unknown dependencies, unavailable credentials and unsupported dynamic capacity block completion. History is preserved; credentials are released only after verified cleanup. For a connected cluster, the cluster's agent removes the components Kapten installed; the agent, kapten-default and its volumes stay with the owner.
+      description: Requires cluster-delete permission. Destroys a cluster Kapten created with its AWS resources, in the background. For a connected cluster, removes the components Kapten installed; the agent, the kapten-default StorageClass and its volumes stay. Refused while the cluster has environments, components or work in progress, and nothing new can be added to it afterwards, even if the destruction fails. The same Idempotency-Key returns the first attempt; to resume after a failure, send a new key.
       operationId: destroyCluster
       x-cli-name: destroy
       tags:
@@ -149,8 +149,9 @@ paths:
   /cluster/{cluster_id}/reconcile:
     post:
       summary: Reconcile a cluster's platform add-ons
-      description: Requires cluster-update permission. Admits a durable reconcile operation on the cluster's current revision. It applies the cluster's current settings (built-in registry, networks) and brings its platform add-ons to this Engine's versions. Refused while another operation of the cluster is in progress or before its provisioning succeeded. The cluster keeps serving and stays READY; the operation records the outcome. A failed reconcile is followed by a new one, not by a retry.
+      description: Requires cluster-update permission. Applies the cluster's current settings (built-in registry, networks) and brings its platform add-ons to the versions Kapten ships, in the background. The cluster keeps serving. Refused while another operation of the cluster is in progress, or before the cluster was created successfully. After a failure, reconcile again; a reconcile cannot be retried.
       operationId: reconcileCluster
+      x-mcp-open-world: true
       x-cli-name: reconcile
       tags:
         - clusters
@@ -168,8 +169,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/operations:
     get:
-      summary: List durable cluster operations
-      description: Returns up to 100 most recent operations from persistence, including failed operations and their last actionable phase.
+      summary: List cluster operations
+      description: Returns the cluster's 100 most recent operations, with the last phase each one reached and why the failed ones failed.
       operationId: listClusterOperations
       x-cli-name: list-operations
       tags:
@@ -190,7 +191,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/operations/{operation_id}:
     get:
-      summary: Read cluster operation progress and admitted revision
+      summary: Get a cluster operation
+      description: Returns the progress of a cluster operation, such as a creation or a destruction, with the configuration it applies and the cluster.
       operationId: getClusterOperation
       x-cli-name: get-operation
       tags:
@@ -215,8 +217,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/operations/{operation_id}/repair:
     post:
-      summary: Correct failed cluster creation with a new immutable revision
-      description: Requires cluster-update permission and the latest failed creation attempt with a closed workflow. Preserves the cluster, credential, account, region, state and execution versions. Configuration must change; use retry for an unchanged revision. A saved plan against existing state must pass ownership and non-destructive checks before apply. Rejected plans retain infrastructure and expose the blocking resource/action in operation failure details. A connected cluster may correct its observability settings; its Kubernetes cluster and StorageClass remain immutable. No post-success resizing or upgrades. Keys are scoped to organization, repair action and cluster; the same source and request replay, while conflicting reuse returns 409.
+      summary: Repair a failed cluster creation with a new configuration
+      description: Requires cluster-update permission. Resumes the latest failed creation of a cluster with a corrected configuration, which must differ from the failed one; to keep the same configuration, retry instead. The cluster, its credential, AWS account and region stay the same. A change that would destroy existing resources is refused, and the operation's failure says which resource blocks it. On a connected cluster, only the observability settings can be corrected. A cluster created successfully cannot be repaired. Sending the same request again with the same Idempotency-Key returns the first answer; another request with that key returns 409.
       operationId: repairClusterOperation
       x-cli-name: repair-operation
       tags:
@@ -254,8 +256,8 @@ paths:
           $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/operations/{operation_id}/retry:
     post:
-      summary: Retry cluster provisioning using the original revision
-      description: Requires cluster-update permission. Admits a durable retry of the latest failed or interrupted operation after its workflow has closed, preserving configuration, cloud identity, state and completed phases. Interrupted queued dispatches recover automatically under their original identity. Keys are scoped to the organization and cluster; replay returns the admitted result and reuse for another source operation returns 409. Active, successful, superseded and destroy operations cannot be retried. Unknown external outcomes are reconciled before any further mutation. Custom enrollment is unaffected.
+      summary: Retry a failed cluster operation
+      description: Requires cluster-update permission. Resumes the cluster's latest failed or interrupted operation with the same configuration, keeping the phases already completed. An operation that is running, succeeded, was replaced by a newer one or destroys the cluster cannot be retried. Sending the same request again with the same Idempotency-Key returns the first answer; another request with that key returns 409.
       operationId: retryClusterOperation
       x-cli-name: retry-operation
       tags:
@@ -331,6 +333,7 @@ paths:
       summary: Validate EKS configuration choices
       description: Requires cluster-create permission and rechecks a fresh catalog for this organization credential. Reports input paths and precise compatibility codes. This preflight has no cloud or database mutations and must be repeated at admission. Until a provision-and-initialize profile has been verified, selections fail with profile_not_executable and version_not_tested.
       operationId: validateAWSClusterConfiguration
+      x-mcp-read-only: true
       x-cli-name: validate-aws-cluster
       tags:
         - cloud-credentials
@@ -422,9 +425,10 @@ paths:
           $ref: '#/components/responses/error_response'
   /cloud-credential/aws:
     post:
-      summary: Begin AWS role onboarding
-      description: Requires credential-management permission. Returns a generated external ID and trust/permission guidance. Configure the role in AWS, then validate it. Role identity is immutable; use a new credential for a different role.
+      summary: Create an AWS credential
+      description: Requires credential-management permission. Returns an external ID with the trust and permission policies to give the role in AWS. Configure the role, then validate the credential. The role cannot be changed later; create another credential for a different role.
       operationId: createAWSCloudCredential
+      x-mcp-additive: true
       x-cli-name: create-aws
       tags:
         - cloud-credentials
@@ -466,7 +470,8 @@ paths:
           type: string
           format: uuid
     get:
-      summary: Get AWS credential metadata and onboarding guidance
+      summary: Get an AWS credential
+      description: Returns an AWS credential with its validation status, and the trust and permission policies to give its role in AWS.
       operationId: getAWSCloudCredential
       x-cli-name: get-aws
       tags:
@@ -511,8 +516,8 @@ paths:
           type: string
           format: uuid
     post:
-      summary: Validate AWS role assumption and account identity
-      description: Requires credential-management permission. Returns persisted validation status and sanitized failure guidance. A successful identity check does not certify every provisioning permission.
+      summary: Validate an AWS credential
+      description: Requires credential-management permission. Checks that Kapten can assume the role in the expected AWS account, and returns the credential with the result and what to fix. It does not check every permission a cluster creation needs.
       operationId: validateAWSCloudCredential
       x-cli-name: validate-aws
       tags:
@@ -619,8 +624,9 @@ paths:
           $ref: '#/components/responses/error_response'
     post:
       summary: Connect an existing Kubernetes cluster
-      description: Creates the cluster, waiting for its agent, and returns a one-time enrollment token for the agent's installation. The token is returned only here and expires after an hour; issue another with POST /cluster/{cluster_id}/enrollment-token. Kapten installs nothing until the cluster's installation is started.
+      description: Creates the cluster, waiting for its agent, and returns a one-time enrollment token for the agent's installation. The token is returned only here and expires after an hour; issue another enrollment token after that. Kapten installs nothing until the cluster's installation is started.
       operationId: createCluster
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - clusters
@@ -723,6 +729,7 @@ paths:
       summary: Add a network to a cluster
       description: 'Adds a managed network, served by its own Gateway whose Envoy Service Kapten creates with the given type, load balancer class and annotations, or declares an external network ahead of its Gateway. Use it to serve applications on a private network, such as a Tailscale tailnet (`loadBalancerClass: tailscale`) or a NetBird network (`CLUSTER_IP` with the `netbird.io/expose` annotation).'
       operationId: createClusterNetwork
+      x-mcp-additive: true
       x-cli-name: create-network
       tags:
         - clusters
@@ -806,6 +813,7 @@ paths:
       summary: Add an add-on to a cluster
       description: Adds a Helm chart or a manifest to the cluster, installed after the other add-ons as the Helm release `addon-<name>`. The cluster reconciles to install it.
       operationId: createClusterAddon
+      x-mcp-open-world: true
       x-cli-name: create-addon
       tags:
         - clusters
@@ -850,6 +858,7 @@ paths:
       summary: Update an add-on
       description: Changes an add-on's chart, version, namespace, values or manifest, or moves it in the install order. The cluster reconciles to apply it.
       operationId: updateClusterAddon
+      x-mcp-open-world: true
       x-cli-name: update-addon
       tags:
         - clusters
@@ -945,6 +954,7 @@ paths:
       summary: Run the cluster's discovery again
       description: 'Asks the cluster''s agent to read the cluster again. The discovery runs in the background: its status is `running` until the new report arrives. Refused with 409 until the agent has connected.'
       operationId: runClusterDiscovery
+      x-mcp-additive: true
       x-cli-name: discover
       tags:
         - clusters
@@ -984,10 +994,99 @@ paths:
                       $ref: '#/components/schemas/cluster_pool'
         default:
           $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/nodes:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the cluster's nodes with what their pods reserve
+      description: 'The cluster''s nodes now, read from its metrics through its agent, each with what it gives to pods (allocatable) and what its Running and Pending pods request and are limited to, then the same per pool and for the cluster. Each node also says what it uses, read from node-exporter, and the pressures, out-of-memory kills and evictions it had within the range; the cluster says how many pods no node can take now. Pools are the cluster''s own: a connected cluster''s from its last discovery, its unlabelled untainted Linux nodes in `linux-amd64` and `linux-arm64`; a created cluster''s from its configuration, with the CPU and memory caps of its Spot pools and the node count of its On-Demand pools. Kapten''s own pool, `kapten`, is listed last and marked reserved. A pool its nodes name but the cluster does not is added. A node''s addresses and provider ID are not returned. It lags the cluster by up to a minute, the time its metrics take to be scraped and queryable.'
+      operationId: listClusterNodes
+      x-cli-name: nodes
+      tags:
+        - clusters
+        - cluster
+      parameters:
+        - name: range
+          in: query
+          required: false
+          description: How far back the pressures, out-of-memory kills and evictions go. Defaults to 1h.
+          schema:
+            $ref: '#/components/schemas/metrics_range'
+      responses:
+        '200':
+          description: The cluster's nodes, pools and totals
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_nodes'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/nodes/{node_name}/metrics:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+      - $ref: '#/components/parameters/node_name'
+    get:
+      summary: Query a node's metrics
+      description: 'One node''s panels over a time range, read on demand from the cluster''s metrics store through its agent: the CPU, memory and disk it uses against its own total, with what its Running and Pending pods request for CPU and memory, and the traffic through its own network interfaces. What a node uses counts its system daemons, so it can exceed what it gives to pods. Panels are read by the node''s name: a node removed within the range keeps its earlier samples, and a name with none in the range returns panels without samples. Requires cluster-read permission.'
+      operationId: queryClusterNodeMetrics
+      x-cli-ignore: true
+      tags:
+        - cluster
+      parameters:
+        - $ref: '#/components/parameters/metrics_range'
+      responses:
+        '200':
+          description: The node's metric panels
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/component_metrics_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the cluster's recent node and scheduling events
+      description: 'The Kubernetes events of the last hour that say why pods wait or nodes are missing, read on demand from the cluster through its agent: pods no node can take (`FailedScheduling`, from the scheduler or from Karpenter, whose message says when a pool is at its limit), nodes no longer ready (`NodeNotReady`), pods the kubelet evicted (`Evicted`), and, on a cluster whose pools Karpenter runs, nodes it could not launch, for an AWS quota among other reasons (`InsufficientCapacityError`), and pools no instance type fits (`NoCompatibleInstanceTypes`). Events of other reasons are not returned. Newest first, at most 100 of each reason. An hour is as long as Kubernetes keeps events by default. An answer can be up to 30 seconds old. Answers 503 when the cluster''s agent is not connected, and 409 when it is out of date and cannot report events. Requires cluster-read permission.'
+      operationId: listClusterEvents
+      x-cli-name: events
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: The cluster's recent node and scheduling events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/cluster_events'
+        default:
+          $ref: '#/components/responses/error_response'
+  /cluster/{cluster_id}/waiting-pods:
+    parameters:
+      - $ref: '#/components/parameters/cluster_id'
+    get:
+      summary: List the pods that wait for a node, and why
+      description: The cluster's pods that no node can take now, read on demand from its metrics through its agent, each with since when it waits, what it requests and the newest `FailedScheduling` event of the scheduler and of Karpenter, as they wrote it. On a cluster that runs Karpenter, also the NodePools at their limit, as Karpenter names them on a waiting pod, and, on a cluster Kapten created on AWS, the nodes AWS refused in the last 6 minutes, each with its Spot pool, for a quota among other reasons, whatever pod they were for. The events are read only when pods wait; when they cannot be, the pods come without reasons and `reasons` says why. The room each pool has left, with its Spot pools' limits, is in the nodes list, to compare with what a pod requests. Answers 503 when the cluster's agent is not connected. Requires cluster-read permission.
+      operationId: listClusterWaitingPods
+      x-cli-name: waiting-pods
+      tags:
+        - clusters
+        - cluster
+      responses:
+        '200':
+          description: The pods that wait for a node now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/waiting_pods'
+        default:
+          $ref: '#/components/responses/error_response'
   /cluster/{cluster_id}/install:
     post:
       summary: Install Kapten's platform in a connected cluster
-      description: 'Requires cluster-update permission. Admits the durable install of a connected cluster whose agent has registered and whose last discovery has no failed check. Every step runs on the agent, inside the cluster: Kapten''s namespaces, the kapten-default StorageClass copied from the chosen StorageClass with the Retain policy, the observability stack, the platform add-ons and the readiness checks. Refused with 409 before the agent connects, while a check fails, or once the cluster was installed: retry or repair a failed install instead. The same key and request replay; conflicting reuse returns 409.'
+      description: Requires cluster-update permission. Installs what Kapten needs in the cluster, in the background, through the cluster's agent. That is Kapten's namespaces, the kapten-default StorageClass (a copy of the chosen one that retains volumes), the observability stack and the platform add-ons. Refused with 409 before the agent connects, while a check of the last discovery fails, or once the cluster was installed; retry or repair a failed install instead. Sending the same request again with the same Idempotency-Key returns the first answer; another request with that key returns 409.
       operationId: installCluster
       x-cli-name: install
       tags:
@@ -1071,6 +1170,8 @@ paths:
       summary: Create a container registry
       description: Adds a container registry to the organization, with the credentials Kapten uses to pull and push images.
       operationId: createContainerRegistry
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: create
       tags:
         - container-registries
@@ -1115,6 +1216,7 @@ paths:
       summary: Update a container registry
       description: Updates a container registry and its credentials.
       operationId: updateContainerRegistry
+      x-mcp-open-world: true
       x-cli-name: update
       tags:
         - container-registries
@@ -1175,6 +1277,8 @@ paths:
       summary: Create a storage location
       description: Checks the bucket by writing and deleting a test object, then adds it to the organization. A bucket the check cannot write to returns 422.
       operationId: createStorageLocation
+      x-mcp-open-world: true
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - storage-locations
@@ -1218,6 +1322,7 @@ paths:
       summary: Update a storage location
       description: Renames a storage location or changes its bucket or keys. A changed bucket or new keys are checked by writing and deleting a test object; a bucket the check cannot write to returns 422. Clusters and components that use the location get the change from their next deployment; data already written stays where it is.
       operationId: updateStorageLocation
+      x-mcp-open-world: true
       x-cli-name: update
       tags:
         - storage-locations
@@ -1283,6 +1388,7 @@ paths:
       summary: Create a project
       description: Creates a project and returns it.
       operationId: createProject
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - projects
@@ -1395,6 +1501,7 @@ paths:
       summary: Create a project variable
       description: Sets a variable on the project, as a key-value pair or a file.
       operationId: createProjectVariable
+      x-mcp-additive: true
       x-cli-name: create-project
       tags:
         - variables
@@ -1492,6 +1599,7 @@ paths:
       summary: Create a project secret
       description: Sets a secret on the project, as a key-value pair or a file.
       operationId: createProjectSecret
+      x-mcp-additive: true
       x-cli-name: create-project
       tags:
         - secrets
@@ -1590,6 +1698,7 @@ paths:
       summary: Create an environment
       description: Creates an environment in a project, on one of the organization's clusters.
       operationId: createEnvironment
+      x-mcp-additive: true
       x-cli-name: create
       parameters:
         - $ref: '#/components/parameters/project_id'
@@ -1679,6 +1788,7 @@ paths:
       summary: Query environment logs
       description: Returns the environment's log entries that match the query, read through Kapten's agent on its cluster.
       operationId: queryEnvironmentLogs
+      x-mcp-read-only: true
       x-cli-name: logs
       tags:
         - environments
@@ -1736,6 +1846,7 @@ paths:
       summary: Create an environment secret
       description: Sets a secret on the environment, as a key-value pair or a file.
       operationId: createEnvironmentSecret
+      x-mcp-additive: true
       x-cli-name: create-environment
       tags:
         - secrets
@@ -1838,6 +1949,7 @@ paths:
       summary: Create an environment variable
       description: Sets a variable on the environment, as a key-value pair or a file.
       operationId: createEnvironmentVariable
+      x-mcp-additive: true
       x-cli-name: create-environment
       tags:
         - variables
@@ -1942,6 +2054,7 @@ paths:
       summary: Create a component variable
       description: Sets a variable on the component, as a key-value pair or a file.
       operationId: createComponentVariable
+      x-mcp-additive: true
       x-cli-name: create-component
       tags:
         - variables
@@ -2050,6 +2163,7 @@ paths:
       summary: Create a component secret
       description: Sets a secret on the component, as a key-value pair or a file.
       operationId: createComponentSecret
+      x-mcp-additive: true
       x-cli-name: create-component
       tags:
         - secrets
@@ -2158,6 +2272,7 @@ paths:
       summary: Query component logs
       description: Returns the component's log entries that match the query, read through Kapten's agent on its cluster.
       operationId: queryComponentLogs
+      x-mcp-read-only: true
       x-cli-name: logs
       tags:
         - components
@@ -2184,7 +2299,7 @@ paths:
   /project/{project_id}/environment/{environment_id}/component/{component_id}/metrics:
     get:
       summary: Query component metrics
-      description: Returns the component's metric panels over a time range, read on demand from the metrics store of the component's cluster through Kapten's agent. The panels depend on the component's kind.
+      description: Returns the component's metric panels over a time range, read on demand from the metrics store of the component's cluster through Kapten's agent. Applications, jobs, caches and in-cluster databases have CPU, memory, network and restart panels, and all but jobs a ready replicas panel. A job's points are the highest values within each step. Buckets and Terraform components have no panel, and a managed database no sample.
       operationId: queryComponentMetrics
       x-cli-ignore: true
       tags:
@@ -2201,6 +2316,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/component_metrics_response'
+        default:
+          $ref: '#/components/responses/error_response'
+  /project/{project_id}/environment/{environment_id}/component/{component_id}/waiting-pods:
+    get:
+      summary: List the component's pods that wait for a node, and why
+      description: 'The component''s pods that no node of its cluster can take now, each with the newest `FailedScheduling` event of the scheduler and of Karpenter, as they wrote it. Image builds are left out. NodePools at their limit and refused nodes are the cluster''s: they are listed only by the cluster''s waiting pods. Each pod says since when it waits and what it requests, as set on the pod, which can differ from the component''s saved resources until they are deployed. The room its pool has left is in the cluster''s nodes list. Meant for applications and jobs: the pods of a database or a cache may not carry the component''s labels, so its list can be empty while they wait, and the cluster''s waiting pods list every pod. Answers 503 when the cluster''s agent is not connected.'
+      operationId: listComponentWaitingPods
+      x-cli-name: waiting-pods
+      tags:
+        - components
+        - component
+      parameters:
+        - $ref: '#/components/parameters/project_id'
+        - $ref: '#/components/parameters/environment_id'
+        - $ref: '#/components/parameters/component_id'
+      responses:
+        '200':
+          description: The component's pods that wait for a node now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/waiting_pods'
         default:
           $ref: '#/components/responses/error_response'
   /project/{project_id}/environment/{environment_id}/pipelines:
@@ -2236,8 +2373,9 @@ paths:
           $ref: '#/components/responses/error_response'
     post:
       summary: Create a pipeline
-      description: Creates a pipeline in an environment. Add its stages with the stage endpoints.
+      description: Creates a pipeline without stages in an environment.
       operationId: createPipeline
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - pipelines
@@ -2285,7 +2423,7 @@ paths:
           $ref: '#/components/responses/error_response'
     put:
       summary: Update a pipeline
-      description: Updates a pipeline's own fields. Change its stages with the stage endpoints.
+      description: Updates a pipeline's own fields. Its stages do not change.
       operationId: updatePipeline
       x-cli-name: update
       tags:
@@ -2553,6 +2691,7 @@ paths:
       summary: Run a pipeline
       description: Starts a run of the pipeline, which deploys its stages in order.
       operationId: runPipeline
+      x-mcp-open-world: true
       x-cli-name: deploy
       tags:
         - pipelines
@@ -2628,6 +2767,7 @@ paths:
       summary: Create a job
       description: Creates a cron or one-off job in an environment.
       operationId: createJob
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - jobs
@@ -2721,6 +2861,7 @@ paths:
       summary: Create an application
       description: Creates a long-running application in an environment, built from a GitHub repository or deployed from a container image.
       operationId: createApplication
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - applications
@@ -2814,6 +2955,7 @@ paths:
       summary: Create a PostgreSQL database
       description: Creates a PostgreSQL database in an environment.
       operationId: createPostgresqlDatabase
+      x-mcp-additive: true
       x-cli-name: create-postgresql
       tags:
         - databases
@@ -2890,6 +3032,7 @@ paths:
       summary: Create a MySQL database
       description: Creates a MySQL database in an environment.
       operationId: createMysqlDatabase
+      x-mcp-additive: true
       x-cli-name: create-mysql
       tags:
         - databases
@@ -2966,6 +3109,7 @@ paths:
       summary: Create a MongoDB database
       description: Creates a MongoDB database in an environment.
       operationId: createMongodbDatabase
+      x-mcp-additive: true
       x-cli-name: create-mongodb
       tags:
         - databases
@@ -3126,6 +3270,8 @@ paths:
       summary: Back up a database
       description: Takes a full backup now.
       operationId: createDatabaseBackup
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: create-backup
       tags:
         - databases
@@ -3194,7 +3340,8 @@ paths:
         default:
           $ref: '#/components/responses/error_response'
     put:
-      summary: Update the maintenance window
+      summary: Update the maintenance window of a database
+      description: Sets the weekly window in which Kapten may restart the database, and whether it applies security updates in it.
       operationId: updateDatabaseMaintenanceWindow
       x-cli-name: update-maintenance
       tags:
@@ -3314,6 +3461,7 @@ paths:
 
         Without `from` or `to`, the window spans the run, from its start to its end. Logs follow the retention of the log backend, so the logs of an old run may be gone, and runs from before run logs existed return an empty list.
       operationId: queryDatabaseRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - databases
@@ -3368,6 +3516,7 @@ paths:
       summary: Create a bucket
       description: Creates a private bucket. It lives in Amazon S3 on a cluster Kapten created on AWS, and in the cluster's own object store otherwise. A setting the cluster's storage does not support returns 422.
       operationId: createBucket
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - buckets
@@ -3414,6 +3563,7 @@ paths:
   /project/{project_id}/environment/{environment_id}/bucket/{bucket_id}:
     get:
       summary: Get a bucket
+      description: Returns a bucket with its settings.
       operationId: getBucket
       x-cli-name: get
       tags:
@@ -3481,6 +3631,7 @@ paths:
       summary: Deploy a bucket
       description: Triggers a deployment for the specified bucket.
       operationId: deployBucket
+      x-mcp-open-world: true
       x-cli-name: deploy
       tags:
         - buckets
@@ -3582,6 +3733,8 @@ paths:
       summary: Add a custom domain to a bucket
       description: Adds a custom domain to a public bucket of the cluster's object store, where the `custom_domains` setting is supported. Kapten looks for its DNS record, a CNAME to the bucket's cluster, and verifies the domain once the record exists. The bucket serves anonymous reads of its public objects on a verified domain over HTTPS, at the object's key, from its next deployment. Apex and wildcard domains are not supported.
       operationId: addBucketDomain
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: add-domain
       tags:
         - buckets
@@ -3629,6 +3782,8 @@ paths:
       summary: Verify a bucket's custom domain again
       description: Looks for the DNS record of a domain that is not verified yet, starting the checks over. Use it once the record exists to verify the domain without waiting for the next check.
       operationId: verifyBucketDomain
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: verify-domain
       tags:
         - buckets
@@ -3674,12 +3829,11 @@ paths:
     post:
       summary: Query bucket run logs
       description: |
-        Queries run-scoped Component Run control-plane and Agent logs for the specified bucket through the connected cluster agent.
+        Returns the deployment logs of one bucket run: what Kapten did while deploying it, and what its agent on the cluster did. They are not the bucket's access logs.
 
-        Component Run Logs explain control-plane and agent execution lifecycle events for one Component Run. They are not access logs of the bucket.
-
-        When `from` or `to` is omitted, Kapten derives a default time window from the Component Run timestamps. The logs are read from the configured log backend and follow log backend retention. No backfill is performed, so old runs created before run-scoped instrumentation may return an empty successful response.
+        Without `from` or `to`, the window spans the run, from its start to its end. Logs follow the retention of the log backend, so the logs of an old run may be gone, and runs from before run logs existed return an empty list.
       operationId: queryBucketRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - buckets
@@ -3734,6 +3888,7 @@ paths:
       summary: Create a cache
       description: Creates a Valkey cache in the environment's cluster.
       operationId: createCache
+      x-mcp-additive: true
       x-cli-name: create
       tags:
         - caches
@@ -3782,6 +3937,7 @@ paths:
   /project/{project_id}/environment/{environment_id}/cache/{cache_id}:
     get:
       summary: Get a cache
+      description: Returns a cache with its settings.
       operationId: getCache
       x-cli-name: get
       tags:
@@ -3889,7 +4045,8 @@ paths:
         default:
           $ref: '#/components/responses/error_response'
     put:
-      summary: Update the maintenance window
+      summary: Update the maintenance window of a cache
+      description: Sets the weekly window in which Kapten may restart the cache, and whether it applies patch releases in it.
       operationId: updateCacheMaintenanceWindow
       x-cli-name: update-maintenance
       tags:
@@ -4005,12 +4162,11 @@ paths:
     post:
       summary: Query cache run logs
       description: |
-        Queries run-scoped Component Run control-plane and Agent logs for the specified cache through the connected cluster agent.
+        Returns the deployment logs of one cache run: what Kapten did while deploying it, and what its agent on the cluster did. For the cache's own output, use the component logs.
 
-        Component Run Logs explain control-plane and agent execution lifecycle events for one Component Run. They are not workload pod logs; use the existing component logs endpoint for cache workload output.
-
-        When `from` or `to` is omitted, Kapten derives a default time window from the Component Run timestamps. The logs are read from the configured log backend and follow log backend retention. No backfill is performed, so old runs created before run-scoped instrumentation may return an empty successful response.
+        Without `from` or `to`, the window spans the run, from its start to its end. Logs follow the retention of the log backend, so the logs of an old run may be gone, and runs from before run logs existed return an empty list.
       operationId: queryCacheRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - caches
@@ -4065,6 +4221,8 @@ paths:
       summary: Create a Terraform component
       description: Adds a Terraform or OpenTofu module to the environment. Deploy the component to plan and apply it.
       operationId: createTerraform
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: create
       tags:
         - terraform
@@ -4111,6 +4269,7 @@ paths:
   /project/{project_id}/environment/{environment_id}/terraform/{terraform_id}:
     get:
       summary: Get a Terraform component
+      description: Returns a Terraform component with its settings.
       operationId: getTerraform
       x-cli-name: get
       tags:
@@ -4132,6 +4291,7 @@ paths:
       summary: Update a Terraform component
       description: Changes a Terraform component. Deploy the component to apply the change.
       operationId: updateTerraform
+      x-mcp-open-world: true
       x-cli-name: update
       tags:
         - terraform
@@ -4164,6 +4324,7 @@ paths:
         once and its resources and state are left as they are. A deletion that runs in the cluster
         is refused while the component's module is being read.
       operationId: deleteTerraform
+      x-mcp-open-world: true
       x-cli-name: delete
       tags:
         - terraform
@@ -4194,6 +4355,7 @@ paths:
       summary: Deploy a Terraform component
       description: Plans the module of the specified Terraform component and applies the plan.
       operationId: deployTerraform
+      x-mcp-open-world: true
       x-cli-name: deploy
       tags:
         - terraform
@@ -4262,6 +4424,8 @@ paths:
       summary: Inspect a Terraform component's module
       description: Reads the module's variables and outputs again, in a Job of the environment's cluster. The module is not run.
       operationId: inspectTerraform
+      x-mcp-open-world: true
+      x-mcp-additive: true
       x-cli-name: inspect
       tags:
         - terraform
@@ -4343,6 +4507,7 @@ paths:
 
         When `from` or `to` is omitted, Kapten derives a default time window from the run timestamps. The logs are read from the configured log backend and follow its retention.
       operationId: queryTerraformRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - terraform
@@ -4396,6 +4561,7 @@ paths:
       summary: Approve a Terraform plan
       description: Applies the plan a run of the specified Terraform component waits with. The run applies it shortly after.
       operationId: approveTerraformPlan
+      x-mcp-open-world: true
       x-cli-name: approve
       tags:
         - terraform
@@ -4440,6 +4606,7 @@ paths:
       summary: Deploy a job
       description: Starts a deployment of the job.
       operationId: deployJob
+      x-mcp-open-world: true
       x-cli-name: deploy
       tags:
         - jobs
@@ -4524,6 +4691,7 @@ paths:
 
         Without `from` or `to`, the window spans the run, from its start to its end. Logs follow the retention of the log backend, so the logs of an old run may be gone, and runs from before run logs existed return an empty list.
       operationId: queryJobRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - jobs
@@ -4578,6 +4746,7 @@ paths:
       summary: Deploy an application
       description: Starts a deployment of the application.
       operationId: deployApplication
+      x-mcp-open-world: true
       x-cli-name: deploy
       tags:
         - applications
@@ -4622,6 +4791,8 @@ paths:
       summary: Add a custom domain to an application
       description: Adds a custom domain to a public port of the application. Kapten looks for its DNS record, a CNAME to the application's cluster, and verifies the domain once the record exists. The application serves a verified domain over HTTPS from its next deployment. Apex and wildcard domains are not supported.
       operationId: addApplicationDomain
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: add-domain
       tags:
         - applications
@@ -4669,6 +4840,8 @@ paths:
       summary: Verify a custom domain again
       description: Looks for the DNS record of a domain that is not verified yet, starting the checks over. Use it once the record exists to verify the domain without waiting for the next check.
       operationId: verifyApplicationDomain
+      x-mcp-additive: true
+      x-mcp-open-world: true
       x-cli-name: verify-domain
       tags:
         - applications
@@ -4926,6 +5099,7 @@ paths:
       summary: Measure what a firewall exception would let through
       description: Counts the requests, and their visitors, that a draft exception would have let through over the last 7 days, before it is saved.
       operationId: measureApplicationFirewallException
+      x-mcp-read-only: true
       x-cli-name: firewall-exception-impact
       tags:
         - applications
@@ -5089,6 +5263,7 @@ paths:
 
         Without `from` or `to`, the window spans the run, from its start to its end. Logs follow the retention of the log backend, so the logs of an old run may be gone, and runs from before run logs existed return an empty list.
       operationId: queryApplicationRunLogs
+      x-mcp-read-only: true
       x-cli-name: query-run-logs
       tags:
         - applications
@@ -5715,13 +5890,16 @@ components:
       description: The unique identifier of the cluster add-on
       schema:
         $ref: '#/components/schemas/uuid'
-    storage_location_id:
-      name: storage_location_id
+    node_name:
+      name: node_name
       in: path
-      description: The unique identifier of the storage location
       required: true
+      description: The name of a node of the cluster, as Kubernetes names it.
       schema:
-        $ref: '#/components/schemas/uuid'
+        type: string
+        minLength: 1
+        maxLength: 253
+        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
     metrics_range:
       name: range
       in: query
@@ -5729,6 +5907,13 @@ components:
       description: How far back the metrics go. Defaults to 1h.
       schema:
         $ref: '#/components/schemas/metrics_range'
+    storage_location_id:
+      name: storage_location_id
+      in: path
+      description: The unique identifier of the storage location
+      required: true
+      schema:
+        $ref: '#/components/schemas/uuid'
     job_id:
       name: job_id
       in: path
@@ -8750,7 +8935,7 @@ components:
         - MONGODB
     database_provisioning:
       type: string
-      description: Database provisioning strategy.
+      description: 'Where the database runs: `IN_CLUSTER` on the environment''s cluster, `MANAGED` at the cloud provider. `MANAGED` is not available yet.'
       enum:
         - IN_CLUSTER
         - MANAGED
@@ -10137,7 +10322,7 @@ components:
           description: Variable key identifier.
         is_secret:
           type: boolean
-          description: Indicates whether the value is stored in Vault.
+          description: Indicates whether the variable is a secret.
         managed:
           type: boolean
           description: Indicates whether the variable is managed by the engine and cannot be updated or deleted through the API.
@@ -10811,7 +10996,7 @@ components:
           $ref: '#/components/schemas/variable_type'
         value:
           type: string
-          description: Secret value to store in Vault.
+          description: Value of the secret, stored encrypted.
         file_path:
           type: string
           description: Required when var_type is file. Must be an absolute path.
@@ -10835,7 +11020,7 @@ components:
           $ref: '#/components/schemas/variable_type'
         value:
           type: string
-          description: Secret value to store in Vault.
+          description: Value of the secret, stored encrypted.
         file_path:
           type: string
           description: Required when var_type is file. Must be an absolute path.
@@ -10864,7 +11049,7 @@ components:
           $ref: '#/components/schemas/variable_type'
         value:
           type: string
-          description: Secret value to store in Vault.
+          description: Value of the secret, stored encrypted.
         file_path:
           type: string
           description: Required when var_type is file. Must be an absolute path.
@@ -12595,6 +12780,480 @@ components:
               minimum: 0
               description: Moves the add-on to this place in the install order, from 0; past the end, it goes last.
       description: An omitted field is kept. The name and the kind never change.
+    cluster_node_taint:
+      type: object
+      required:
+        - key
+        - value
+        - effect
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        effect:
+          type: string
+          description: NoSchedule, PreferNoSchedule or NoExecute.
+    cluster_node_resource:
+      type: object
+      required:
+        - allocatable
+        - requested
+        - limits
+      description: What nodes give to pods against what their Running and Pending pods request and are limited to, in cores for CPU and in bytes for memory.
+      properties:
+        allocatable:
+          type: number
+          format: double
+          description: What the nodes give to pods.
+        requested:
+          type: number
+          format: double
+          description: What their pods request, which the scheduler reserves.
+        limits:
+          type: number
+          format: double
+          description: What their pods are limited to; it can exceed allocatable.
+    cluster_node_pods:
+      type: object
+      required:
+        - allocatable
+        - scheduled
+      properties:
+        allocatable:
+          type: integer
+          description: How many pods the nodes accept.
+        scheduled:
+          type: integer
+          description: Their Running and Pending pods.
+    cluster_node_usage:
+      type: object
+      required:
+        - cpu
+        - cpu_total
+        - memory_bytes
+        - memory_total_bytes
+      description: 'What a node uses, read from node-exporter: its processes, pods and system daemons alike, against the node''s own total, so it can exceed what the node gives to pods. CPU and network are averaged over the last minute.'
+      properties:
+        cpu:
+          type: number
+          format: double
+          description: The cores it uses.
+        cpu_total:
+          type: number
+          format: double
+          description: Its cores.
+        memory_bytes:
+          type: integer
+          format: int64
+          description: The memory it uses, its total less what is available.
+        memory_total_bytes:
+          type: integer
+          format: int64
+        disk_used_bytes:
+          type: integer
+          format: int64
+          description: 'What pods can no longer write of the filesystem the kubelet keeps pods'' data on, the one disk pressure watches: its size less what is available, so blocks reserved for root count as used, as the kubelet counts them before evicting pods; absent when node-exporter reads none.'
+        disk_free_bytes:
+          type: integer
+          format: int64
+          description: What pods can still write to that filesystem.
+        network_received_bytes_per_second:
+          type: number
+          format: double
+          description: Traffic in through its own interfaces, not pods' virtual ones; absent when it has none.
+        network_sent_bytes_per_second:
+          type: number
+          format: double
+          description: Traffic out through its own interfaces.
+    cluster_node:
+      type: object
+      required:
+        - name
+        - ready
+        - unschedulable
+        - taints
+        - cpu
+        - memory
+        - pods
+        - pressure
+        - oom_kills
+        - evictions
+      description: A node of the cluster. Its optional fields are absent when the node does not carry the label they come from.
+      properties:
+        name:
+          type: string
+        pool:
+          type: string
+          description: The pool the node is in; absent when it is in none, as a tainted unlabelled node of a connected cluster.
+        instance_type:
+          type: string
+          description: Its machine type, from `node.kubernetes.io/instance-type`.
+        zone:
+          type: string
+          description: Its zone, from `topology.kubernetes.io/zone`.
+        architecture:
+          type: string
+          description: Its architecture, from `kubernetes.io/arch`.
+        capacity_type:
+          type: string
+          enum:
+            - spot
+            - on_demand
+          description: Whether it is a Spot or an On-Demand machine, from Karpenter's or an EKS node group's label.
+        kubelet_version:
+          type: string
+        os_image:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        ready:
+          type: boolean
+          description: Whether its Ready condition is true.
+        unschedulable:
+          type: boolean
+          description: Whether it is cordoned, so new pods are not placed on it.
+        taints:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_node_taint'
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage it gives to pods (their writable layers, logs and emptyDir volumes).
+        usage:
+          $ref: '#/components/schemas/cluster_node_usage'
+        pressure:
+          type: array
+          items:
+            type: string
+            enum:
+              - memory
+              - disk
+              - pid
+          description: The pressures the node reported within the range, when the kubelet starts evicting pods or refusing new ones.
+        oom_kills:
+          type: integer
+          description: The processes the kernel killed for lack of memory within the range, inside a container's memory limit or not.
+        evictions:
+          type: integer
+          description: The pods the kubelet evicted from the node within the range. A pod evicted before it, and still there, is not counted.
+    cluster_spot_pool:
+      type: object
+      description: One Spot pool of a created cluster, the Karpenter NodePool that launches its nodes, with its caps and what Karpenter has provisioned against them.
+      required:
+        - name
+        - architecture
+        - limit_cpu
+        - limit_memory_bytes
+      properties:
+        name:
+          type: string
+          description: The NodePool's name.
+        architecture:
+          type: string
+          description: amd64 or arm64.
+        limit_cpu:
+          type: number
+          format: double
+          description: The cores Karpenter may provision for it.
+        limit_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory Karpenter may provision for it.
+        provisioned_cpu:
+          type: number
+          format: double
+          description: 'The cores Karpenter has provisioned for it, the total it holds against limit_cpu: the full capacity of the nodes it runs or is launching for it, whole instances whatever their pods reserve, without the nodes it is removing. Karpenter refuses a node that would take it past the limit, so a pool can be full below it. Absent while the cluster''s agent is out of date, when it could not be read, or before Karpenter has counted the pool.'
+        provisioned_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory Karpenter has provisioned for it, as provisioned_cpu counts.
+    cluster_pool_nodes:
+      type: object
+      required:
+        - name
+        - reserved
+        - nodes
+        - cpu
+        - memory
+        - pods
+        - spot_pools
+      properties:
+        name:
+          type: string
+        reserved:
+          type: boolean
+          description: Whether it is Kapten's own pool, where its platform runs.
+        nodes:
+          type: integer
+          description: Its nodes now.
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage its nodes give to pods.
+        limit_cpu:
+          type: number
+          format: double
+          description: The cores a created cluster's Spot pools of this name may grow to.
+        limit_memory_bytes:
+          type: integer
+          format: int64
+          description: The memory a created cluster's Spot pools of this name may grow to.
+        fixed_nodes:
+          type: integer
+          description: The nodes a created cluster's On-Demand pools of this name keep.
+        spot_pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_spot_pool'
+          description: 'A created cluster''s Spot pools of this name, each with its own caps: build pools share one name, one per architecture. Empty for a connected cluster and for On-Demand pools.'
+    cluster_node_total:
+      type: object
+      required:
+        - nodes
+        - cpu
+        - memory
+        - pods
+      description: The cluster's nodes summed.
+      properties:
+        nodes:
+          type: integer
+        cpu:
+          $ref: '#/components/schemas/cluster_node_resource'
+        memory:
+          $ref: '#/components/schemas/cluster_node_resource'
+        pods:
+          $ref: '#/components/schemas/cluster_node_pods'
+        disk_bytes:
+          type: integer
+          format: int64
+          description: The ephemeral storage the nodes give to pods.
+    cluster_nodes:
+      type: object
+      required:
+        - nodes
+        - pools
+        - total
+        - waiting_pods
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_node'
+          description: The cluster's nodes, by name.
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_pool_nodes'
+          description: The cluster's pools with their nodes summed, Kapten's own after the others.
+        total:
+          $ref: '#/components/schemas/cluster_node_total'
+        waiting_pods:
+          type: integer
+          description: 'The pods no node can take now, which wait to be scheduled: short of room, or kept off every node by a cordon, taints or a selector.'
+    cluster_event_object:
+      type: object
+      description: The object the event is about.
+      required:
+        - kind
+        - name
+      properties:
+        kind:
+          type: string
+          description: Pod, Node, NodeClaim or NodePool.
+        namespace:
+          type: string
+          description: Absent for an object without one, as a node.
+        name:
+          type: string
+    cluster_event:
+      type: object
+      required:
+        - reason
+        - message
+        - object
+        - reporter
+        - count
+        - last_seen_at
+      properties:
+        reason:
+          type: string
+          enum:
+            - FailedScheduling
+            - NodeNotReady
+            - Evicted
+            - InsufficientCapacityError
+            - NoCompatibleInstanceTypes
+        message:
+          type: string
+          description: As Kubernetes or Karpenter wrote it, to show as plain text.
+        object:
+          $ref: '#/components/schemas/cluster_event_object'
+        reporter:
+          type: string
+          description: The component that wrote it, such as default-scheduler, kubelet or karpenter.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          description: How many times it happened.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    cluster_events:
+      type: object
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/cluster_event'
+          description: Newest first.
+    waiting_pod_component:
+      type: object
+      description: The service the pod runs. Absent for a pod Kapten does not run, or whose service is not one of the cluster's.
+      required:
+        - project_id
+        - environment_id
+        - component_id
+        - name
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        environment_id:
+          type: string
+          format: uuid
+        component_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: The service's name.
+    waiting_reason:
+      type: object
+      required:
+        - reporter
+        - message
+        - count
+        - last_seen_at
+      properties:
+        reporter:
+          type: string
+          description: Who wrote it, such as default-scheduler or karpenter.
+        message:
+          type: string
+          description: As the scheduler or Karpenter wrote it, to show as plain text.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          description: How many times it happened.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    waiting_pod:
+      type: object
+      required:
+        - namespace
+        - name
+        - reasons
+      properties:
+        namespace:
+          type: string
+        name:
+          type: string
+        component:
+          $ref: '#/components/schemas/waiting_pod_component'
+        waiting_since:
+          type: string
+          format: date-time
+          description: 'When the pod was created, as Kubernetes records it: a pod no node took has waited since then. Absent when it could not be read.'
+        requested_cpu:
+          type: number
+          format: double
+          description: 'The CPU it requests, in cores, as set on its containers: the larger of its containers'' sum and its largest init container. An estimate of what the scheduler needs: a native sidecar counts as an ordinary init container, and pod overhead and requests set on the pod itself are left out, so the scheduler can need more. Absent when it could not be read.'
+        requested_memory_bytes:
+          type: integer
+          format: int64
+          description: 'The memory it requests, in bytes, as set on its containers: the larger of its containers'' sum and its largest init container. An estimate of what the scheduler needs: a native sidecar counts as an ordinary init container, and pod overhead and requests set on the pod itself are left out, so the scheduler can need more. Absent when it could not be read.'
+        reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/waiting_reason'
+          description: 'Its newest `FailedScheduling` of each reporter, newest first: the scheduler''s, and Karpenter''s on a cluster that runs it. Empty while neither has written one in the last hour, when `reasons` is not `known`, or when the pod''s newest one is older than the newest 100 `FailedScheduling` events of the cluster, the most its agent reads: on a cluster where many pods wait, an empty list does not mean nothing was said.'
+    node_refusal:
+      type: object
+      required:
+        - node_claim
+        - message
+        - last_seen_at
+      properties:
+        node_claim:
+          type: string
+          description: The NodeClaim Karpenter could not launch.
+        spot_pool:
+          type: string
+          description: 'The Spot pool it was for, as the nodes list names it. Karpenter deletes a refused NodeClaim and names no pool on its event, but names the NodeClaim after its pool: the pool is the cluster''s Spot pool whose name, a hyphen and 5 characters Kubernetes adds, makes the NodeClaim''s. Absent when none does.'
+        message:
+          type: string
+          description: As Karpenter wrote it, with AWS's error codes and messages, such as `VcpuLimitExceeded` for the vCPU quota, to show as plain text.
+        last_seen_at:
+          type: string
+          format: date-time
+          description: When it last happened.
+    waiting_pods:
+      type: object
+      required:
+        - cluster_id
+        - pods
+        - full_pools
+        - refusals
+        - reasons
+      properties:
+        cluster_id:
+          type: string
+          format: uuid
+          description: The cluster the pods wait in.
+        pods:
+          type: array
+          items:
+            $ref: '#/components/schemas/waiting_pod'
+          description: By namespace, then name. Empty when nothing waits.
+        full_pools:
+          type: array
+          items:
+            type: string
+          description: 'The Karpenter NodePools at their limit, named after the Spot pools that `spot_pools` of the nodes list carries: Karpenter writes every such NodePool on every pod it cannot place, whether or not the pod could run there. Empty for a component.'
+        refusals:
+          type: array
+          items:
+            $ref: '#/components/schemas/node_refusal'
+          description: 'The nodes AWS refused in the last 6 minutes, newest first, one per NodeClaim, while pods wait. A refusal for a quota names it in its message. It is not matched to the waiting pods: it may have been for a build or a pod that no longer waits. Empty for a component and for a connected cluster.'
+        reasons:
+          type: string
+          enum:
+            - known
+            - agent_out_of_date
+            - unavailable
+          description: 'Whether the events that say why could be read: `agent_out_of_date` when the cluster''s agent is too old to report them, `unavailable` when it failed to.'
     InstallClusterInput:
       type: object
       additionalProperties: false
@@ -13028,13 +13687,13 @@ components:
           type: string
           enum:
             - MANAGED
-          description: Database provisioning strategy.
+          description: Not available yet. The request is refused with a 400.
         configuration:
           $ref: '#/components/schemas/create_database_managed_configuration'
     create_postgresql_managed_database:
       allOf:
         - $ref: '#/components/schemas/create_database_managed'
-      description: Create a managed Postgresql database.
+      description: Create a managed Postgresql database. Not available yet. The request is refused with a 400.
     create_mysql_in_cluster_database:
       allOf:
         - $ref: '#/components/schemas/create_database_in_cluster'
@@ -13042,7 +13701,7 @@ components:
     create_mysql_managed_database:
       allOf:
         - $ref: '#/components/schemas/create_database_managed'
-      description: Create a managed Mysql database.
+      description: Create a managed Mysql database. Not available yet. The request is refused with a 400.
     create_mongodb_in_cluster_database:
       allOf:
         - $ref: '#/components/schemas/create_database_in_cluster'
@@ -13050,7 +13709,7 @@ components:
     create_mongodb_managed_database:
       allOf:
         - $ref: '#/components/schemas/create_database_managed'
-      description: Create a managed Mongodb database.
+      description: Create a managed Mongodb database. Not available yet. The request is refused with a 400.
     database_capabilities:
       type: object
       description: Day-2 operations a database offers.
