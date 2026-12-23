@@ -23,6 +23,7 @@ func main() {
 	cli.BuildDate = date
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	app.WaitOutRateLimit(os.Args[1:], os.Stderr)
 	if err := cli.RunContext(ctx, os.Args); err != nil {
 		if !app.IsRenderedAPIError(err) {
 			fmt.Fprintf(os.Stderr, "kapten: %v\n", err)
