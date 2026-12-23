@@ -38,7 +38,7 @@ description = "Regenerate and verify the CLI"
 run = [
   "go test ./...",
   "go vet ./...",
-  "bash -n scripts/release-common scripts/release-build scripts/release-docs-pr scripts/release-notes scripts/release-npm scripts/release-plugin scripts/release-next scripts/release-verify",
+  "bash -n scripts/release-common scripts/release-build scripts/release-docs-pr scripts/release-formula scripts/release-notes scripts/release-npm scripts/release-plugin scripts/release-next scripts/release-verify",
   "python3 scripts/release_test.py",
 ]
 

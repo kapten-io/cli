@@ -15,7 +15,7 @@ Kapten deploys applications, jobs and databases to Kubernetes clusters in the us
 - [MCP server](references/mcp.md): when the user wants an agent connected to Kapten through MCP rather than shell commands.
 - [Concept model](references/concepts.md): when choosing a resource, explaining how resources relate, or planning a change across the hierarchy.
 
-If `kapten` is not installed, install it with `brew install --cask kapten-io/tap/kapten`, `mise use -g packslip:github.com/kapten-io/cli` or `npm install -g @kapten/cli`, or run it without installing with `npx -y @kapten/cli`. Every command is also documented at https://docs.kapten.io/cli/reference.md.
+If `kapten` is not installed, install it with `brew install kapten-io/tap/kapten`, `mise use -g packslip:github.com/kapten-io/cli` or `npm install -g @kapten/cli`, or run it without installing with `npx -y @kapten/cli`. Every command is also documented at https://docs.kapten.io/cli/reference.md.
 
 For product questions that need no live state (features, pricing, guides), read the docs at https://docs.kapten.io: append `.md` to any page URL, or start from https://docs.kapten.io/llms.txt. The API reference is at https://docs.kapten.io/api.
 
