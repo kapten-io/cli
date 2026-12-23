@@ -19,19 +19,18 @@ the shell completions of the version in use:
 mise use -g packslip:github.com/kapten-io/cli
 ```
 
-With npm, or without installing it, for MCP clients and CI jobs that have
-Node.js:
+With npm, or without installing it, for CI jobs that have Node.js:
 
 ```bash
 npm install -g @kapten/cli
-npx -y @kapten/cli@<version> mcp serve
+npx -y @kapten/cli@<version> projects list
 ```
 
 Or download the archive for your platform from
 [Releases](https://github.com/kapten-io/cli/releases), check it against
 `checksums.txt` and its provenance
-(`gh attestation verify <archive> --repo kapten-io/cli`), and put both
-executables, `kapten` and `restish-mcp`, in the same directory on your `PATH`.
+(`gh attestation verify <archive> --repo kapten-io/cli`), and put
+`kapten` in a directory on your `PATH`.
 
 ## How it works
 
@@ -168,8 +167,8 @@ started run at once. Ctrl-C stops the wait, not the run.
 
 ### Server mode
 
-With `KAPTEN_CLIENT_ID` set to an OAuth application's client id, commands and
-`mcp serve` authenticate as that application through the client credentials
+With `KAPTEN_CLIENT_ID` set to an OAuth application's client id, commands
+authenticate as that application through the client credentials
 grant, without a login, using either:
 
 - `KAPTEN_CLIENT_SECRET`, a client secret, or
@@ -191,79 +190,12 @@ cache path, so different installed versions cannot overwrite each other's
 command contract. Cache failures are reported instead of silently using stale
 specification data.
 
-## Local MCP server
-
-Kapten exposes its resource operations as MCP tools over local stdio, including
-create, update, and delete operations:
-
-```bash
-kapten login --name work
-kapten --context work mcp serve
-```
-
-Authenticate before starting the server, with `kapten login` or the server-mode
-variables; it reuses the CLI's saved context, authentication, and token refresh. The selected context is pinned at startup.
-Changing the active context with `auth use` does not change a running MCP
-session: restart it to select another context.
-
-For an MCP client that accepts `mcpServers` configuration, use an absolute path
-to the installed Kapten executable:
-
-```json
-{
-  "mcpServers": {
-    "kapten": {
-      "command": "/absolute/path/to/kapten",
-      "args": ["--context", "work", "mcp", "serve"]
-    }
-  }
-}
-```
-
-CLI-exposed resource operations are enabled by default, including writes;
-operations marked `x-cli-ignore` or `x-mcp-ignore` remain excluded. There is no
-separate write opt-in. DELETE tools carry `readOnlyHint: false` and
-`destructiveHint: true`. GET/HEAD and the semantic-read POST log queries carry
-`readOnlyHint: true` and `destructiveHint: false`; other writes retain MCP's
-conservative destructive-hint default. These annotations are advisory: client
-confirmation policies and backend authorization remain responsible for consent
-and access control.
-
-Use `--operations operationId,...` to restrict the tool inventory (and the host's
-request guard), `--request-timeout SECONDS` to bound API request time, and
-`--max-result-bytes BYTES` to bound tool result size. These controls do not grant
-access to otherwise excluded operations. For example, append
-`"--operations", "queryApplicationRunLogs", "--request-timeout", "30",
-"--max-result-bytes", "65536"` to the JSON `args` array above.
-
-The upstream Restish MCP server is a **separate executable**, not an importable
-server embedded in Kapten. The development build and every release archive
-include `restish-mcp` (`restish-mcp.exe` on Windows), built from the Restish
-module version pinned in `go.mod`. Keep it beside the real `kapten`
-executable. Kapten resolves executable symlinks before finding the helper,
-including Homebrew installations; it does not search `PATH` or automatically
-install a missing helper. Start MCP through `kapten ... mcp serve`, not by
-launching the helper directly.
-
-Kapten uses standard newline-delimited JSON-RPC on stdio. A bounded framing
-adapter translates to the pinned helper's legacy Content-Length framing and
-adds tool annotations from the guarded contract; MCP tool generation and server
-logic remain upstream. The helper reports protocol
-version `2025-03-26`; clients must support its legacy `initialize` handshake.
-
-MCP protocol output goes to stdout and diagnostics to stderr. This server has
-no remote HTTP listener: keep the client connection local and do not expose
-it through a network proxy. Tools run with the selected context's access to API
-data, including logs, and can modify or delete resources. Configure client
-approval policies appropriately or use `--operations` to expose only the tools
-needed for a session.
-
 ## Coding agents
 
 `kapten skills install` sets up coding agents to use Kapten: it writes the
 agent skill of this CLI version where each agent reads skills, and with
 `--mcp` adds two MCP servers to each agent's configuration: `kapten`
-(`kapten mcp serve`, below) and `kapten-docs` (`https://docs.kapten.io/mcp`,
+(`https://mcp.kapten.io/mcp`) and `kapten-docs` (`https://docs.kapten.io/mcp`,
 search and read the docs). Without `--agent`, it installs for every agent that
 has run on this machine; `--global` installs for the user instead of the
 current project, `--dry-run` only prints the files.
@@ -279,16 +211,15 @@ current project, `--dry-run` only prints the files.
 It replaces only the `kapten` skill and the `kapten` and `kapten-docs` server
 entries, and refuses to touch a configuration file that is not valid JSON.
 Running it again updates them, and says when the copy it replaces came from
-another CLI version. The `kapten` server runs this executable by its absolute
-path (or `npx -y @kapten/cli@<version>` when it runs from npx), with
-`--context` when one is given: `kapten --context work skills install --mcp`.
+another CLI version. The `kapten` server does not use the CLI's login: each
+agent signs in through the browser. Cursor and OpenCode get their client ID in
+the entry, as they do not identify themselves without it.
 
 ## Agent plugin
 
 `plugin/` and `skills/kapten` make a plugin for coding agents, with the
-`kapten` and `kapten-docs` skills and two MCP servers: `kapten` (run with
-`npx -y @kapten/cli@latest mcp serve`, so it needs Node.js and a login made
-with `kapten login` or the server-mode variables) and `kapten-docs`
+`kapten` and `kapten-docs` skills and two MCP servers: `kapten`
+(`https://mcp.kapten.io/mcp`) and `kapten-docs`
 (`https://docs.kapten.io/mcp`). Each release publishes it to
 [kapten-io/skills](https://github.com/kapten-io/skills), where agents install
 it:
@@ -314,7 +245,7 @@ weekly workflow fails when it is out of date.
 ## Agent skill
 
 `skills/kapten/` is an [Agent Skill](https://agentskills.io) that teaches
-coding agents to operate Kapten through this CLI and `kapten mcp serve`. It
+coding agents to operate Kapten through this CLI. It
 ships with the CLI, at the CLI's version: embedded in the binary, declared in
 each release's packslip manifest (mise links it with
 `mise skills sync --dir .agents/skills`), and published on docs.kapten.io.
@@ -380,14 +311,7 @@ mocked keyrings; executable tests build the real CLI and check
 metadata, help, completion scripts, and exit handling. Shell-completion queries
 also cover both resource and auth command trees without requiring login.
 
-MCP integration tests compile and launch the real pinned helper, exercise every
-eligible resource tool (including creates, updates, and deletes) against the
-schema-generated loopback mock, verify destructive DELETE annotations, operation
-subset enforcement and context selection, and check 401-triggered OAuth refresh. Framing,
-request guards, helper cancellation/reaping, and stdio isolation also have
-coverage. They use fake credentials and temporary configuration/cache
-directories, never a logged-in developer profile. Packaging regression tests use
-synthetic Go outputs but inspect real tar/ZIP archives for both executables;
+The packaging tests use synthetic Go outputs but inspect real tar/ZIP archives;
 they do not publish releases.
 
 All Kapten/Restish test configuration/cache directories are temporary, including
@@ -408,8 +332,7 @@ to 1.0.0, `feat:` the minor version, and any other commit but `ci:`, `docs:`,
 `test:` and `style:` the patch version. With only those there is nothing to
 release: a push releases nothing, Run workflow fails. The workflow runs on GitHub's runners:
 
-1. **Build**: runs the quality gate again, cross-compiles `kapten` and the
-   Restish MCP helper pinned in `go.mod` for darwin, linux and windows on amd64
+1. **Build**: runs the quality gate again, cross-compiles `kapten` for darwin, linux and windows on amd64
    and arm64 (`scripts/release-build`), writes an SPDX SBOM per archive with
    Syft and `checksums.txt`, and the notes: the commits since the latest
    release (`scripts/release-notes`).
@@ -421,8 +344,8 @@ release: a push releases nothing, Run workflow fails. The workflow runs on GitHu
 3. **Publish**: creates the GitHub release as a draft, uploads the files and
    the signed manifest and publishes it, which creates the tag on the released
    commit. A rerun replaces a draft's files.
-4. **npm**: publishes `@kapten/cli-<os>-<cpu>` for each platform, holding both
-   executables from the release's archives (checked against `checksums.txt`),
+4. **npm**: publishes `@kapten/cli-<os>-<cpu>` for each platform, holding
+   the executable from the release's archives (checked against `checksums.txt`),
    then `@kapten/cli`, a launcher (`npm/bin/kapten.js`, no install script)
    that depends on them optionally, so npm installs only the matching one
    (`scripts/release-npm`). It runs in the `npm` environment, which only
@@ -445,8 +368,8 @@ release: a push releases nothing, Run workflow fails. The workflow runs on GitHu
 mise accepts a release only when a workflow of this repository signed it, and
 remembers the workflow file: sign every release from `release.yml`.
 
-Each archive holds both executables and this README; Windows archives are ZIPs
-with `.exe` files.
+Each archive holds `kapten` and this README; Windows archives are ZIPs with
+`kapten.exe`.
 
 Build the archives locally without publishing:
 

@@ -42,10 +42,8 @@ for target in "${targets[@]}"; do
   arch="${target#*/}"
   name="kapten_${version}_${os}_${arch}"
   binary="kapten"
-  helper="restish-mcp"
   if [[ "$os" == windows ]]; then
     binary="kapten.exe"
-    helper="restish-mcp.exe"
   fi
 
   output="$dist/bin/${os}_${arch}/$binary"
@@ -56,26 +54,21 @@ for target in "${targets[@]}"; do
     cd "$cli"
     CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOAMD64=v1 \
       go build -mod=readonly -trimpath -ldflags "$ldflags" -o "$output" ./cmd/kapten
-    # Build from the version pinned in go.mod, never go install ...@version.
-    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOAMD64=v1 \
-      go build -mod=readonly -trimpath -ldflags "-s -w" \
-        -o "$(dirname "$output")/$helper" github.com/rest-sh/restish/v2/cmd/restish-mcp
   )
 
   stage="$(mktemp -d)"
   cp "$output" "$stage/$binary"
-  cp "$(dirname "$output")/$helper" "$stage/$helper"
   cp "$cli/README.md" "$stage/README.md"
 
   if [[ "$os" == windows ]]; then
     archive="$dist/$name.zip"
     (
       cd "$stage"
-      python3 -m zipfile -c "$archive" "$binary" "$helper" README.md
+      python3 -m zipfile -c "$archive" "$binary" README.md
     )
   else
     archive="$dist/$name.tar.gz"
-    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$archive" "$binary" "$helper" README.md
+    COPYFILE_DISABLE=1 tar -C "$stage" -czf "$archive" "$binary" README.md
   fi
   rm -rf "$stage"
   stage=""

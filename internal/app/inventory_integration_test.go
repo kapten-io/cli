@@ -17,7 +17,7 @@ func TestPublicCommandInventoryIntegration(t *testing.T) {
 	isolateCommandFilesystem(t)
 	server := mockengine.New(t, spec.OpenAPI)
 	// Kapten's own commands are listed on the root page with the groups.
-	expected := map[string]bool{"help": true, "completion": true, "login": true, "whoami": true, "logout": true, "auth": true, "mcp": true, "skills": true}
+	expected := map[string]bool{"help": true, "completion": true, "login": true, "whoami": true, "logout": true, "auth": true, "skills": true}
 	for _, operation := range server.Operations {
 		if !operation.Ignored {
 			expected[operation.Groups[0]] = true

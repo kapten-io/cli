@@ -18,8 +18,21 @@ import (
 	"github.com/kapten-io/cli/skills"
 )
 
-// docsMCPURL is the docs site's MCP server: search and read the docs.
-const docsMCPURL = "https://docs.kapten.io/mcp"
+// Kapten's MCP servers: the platform's, where an agent signs in with OAuth,
+// and the docs site's, which searches and reads the docs.
+const (
+	mcpURL        = "https://mcp.kapten.io/mcp"
+	stagingMCPURL = "https://mcp-staging.kapten.io/mcp"
+	docsMCPURL    = "https://docs.kapten.io/mcp"
+)
+
+// The documents where Cursor and OpenCode describe themselves. Kapten
+// identifies a client by the address of its document, and these two only send
+// theirs when the server's entry names it.
+const (
+	cursorClientID   = "https://cursor.com/oauth/mcp-client.json"
+	opencodeClientID = "https://opencode.ai/oauth/opencode/client.json"
+)
 
 // versionFile, written beside an installed skill, records the CLI version
 // that wrote it.
@@ -29,7 +42,8 @@ const versionFile = ".kapten-cli-version"
 type mcpFormat int
 
 const (
-	mcpServersJSON mcpFormat = iota // {"mcpServers": {...}}: Claude Code, Cursor
+	mcpServersJSON mcpFormat = iota // {"mcpServers": {...}}: Claude Code
+	cursorJSON                      // {"mcpServers": {...}} with auth: Cursor
 	copilotJSON                     // {"mcpServers": {...}} with type and tools: Copilot CLI
 	vscodeJSON                      // {"servers": {...}}: VS Code
 	opencodeJSON                    // {"mcp": {...}}: OpenCode
@@ -61,8 +75,8 @@ var codingAgents = []codingAgent{
 		agentLocation{".agents/skills", ".codex/config.toml", codexTOML},
 		agentLocation{".codex/skills", ".codex/config.toml", codexTOML}},
 	{"cursor", "Cursor", ".cursor",
-		agentLocation{".agents/skills", ".cursor/mcp.json", mcpServersJSON},
-		agentLocation{".cursor/skills", ".cursor/mcp.json", mcpServersJSON}},
+		agentLocation{".agents/skills", ".cursor/mcp.json", cursorJSON},
+		agentLocation{".cursor/skills", ".cursor/mcp.json", cursorJSON}},
 	{"opencode", "OpenCode", ".config/opencode",
 		agentLocation{".agents/skills", "opencode.json", opencodeJSON},
 		agentLocation{".config/opencode/skills", ".config/opencode/opencode.json", opencodeJSON}},
@@ -105,9 +119,9 @@ func (a *App) skillsCommand() *cobra.Command {
 			"current project, or for the user with --global. Without --agent, it installs for every agent\n" +
 			"that has run on this machine. Agents: " + strings.Join(agentNames(), ", ") + ".\n\n" +
 			"With --mcp, it also adds two MCP servers to each agent's configuration, leaving other\n" +
-			"entries untouched: kapten (`kapten mcp serve`, with --context when given) and kapten-docs\n" +
+			"entries untouched: kapten (" + mcpURL + ") and kapten-docs\n" +
 			"(" + docsMCPURL + "). Running it again updates what it wrote.",
-		Example: "  kapten skills install\n  kapten skills install --agent claude-code --mcp\n  kapten skills install --global --mcp --dry-run\n  kapten --context work skills install --agent codex --mcp",
+		Example: "  kapten skills install\n  kapten skills install --agent claude-code --mcp\n  kapten skills install --global --mcp --dry-run",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.installSkills(opts)
 		}}
@@ -191,12 +205,12 @@ func (a *App) installSkills(opts skillsInstallOptions) error {
 		}
 		if opts.mcp {
 			file := filepath.Join(base, filepath.FromSlash(location.mcp))
-			server, err := a.mcpServer()
-			if err != nil {
-				return err
+			url := mcpURL
+			if a.staging {
+				url = stagingMCPURL
 			}
 			if !opts.dryRun {
-				if err := writeMCPConfig(file, location.format, server); err != nil {
+				if err := writeMCPConfig(file, location.format, url); err != nil {
 					return fmt.Errorf("%s: %w", file, err)
 				}
 			}
@@ -204,7 +218,7 @@ func (a *App) installSkills(opts skillsInstallOptions) error {
 		}
 	}
 	if opts.mcp && !opts.dryRun {
-		fmt.Fprintln(a.Out, "Restart the agents to load the MCP servers. The kapten server uses the CLI's login: run `kapten login` first.")
+		fmt.Fprintln(a.Out, "Restart the agents to load the MCP servers, then sign in to Kapten from each agent: it opens your browser.")
 	}
 	return nil
 }
@@ -247,45 +261,18 @@ func (a *App) display(base, path string, global bool) string {
 	return relative
 }
 
-// stdioServer is how an agent starts `kapten mcp serve`.
-type stdioServer struct {
-	command string
-	args    []string
-}
-
-// mcpServer is this executable's MCP server command: its absolute path, or
-// npx when it runs from npx's cache, which npm may clear.
-func (a *App) mcpServer() (stdioServer, error) {
-	var global []string
-	if a.contextName != "" {
-		global = []string{"--context", a.contextName}
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return stdioServer{}, fmt.Errorf("find the kapten executable: %w", err)
-	}
-	if strings.Contains(filepath.ToSlash(executable), "/_npx/") {
-		pkg := "@kapten/cli"
-		if a.Version != "dev" {
-			pkg += "@" + a.Version
-		}
-		return stdioServer{"npx", append(append([]string{"-y", pkg}, global...), "mcp", "serve")}, nil
-	}
-	return stdioServer{executable, append(global, "mcp", "serve")}, nil
-}
-
 // writeMCPConfig adds or replaces the kapten and kapten-docs servers in an
 // agent's MCP configuration and leaves the rest of the file as it was.
-func writeMCPConfig(file string, format mcpFormat, server stdioServer) error {
+func writeMCPConfig(file string, format mcpFormat, url string) error {
 	data, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	var out []byte
 	if format == codexTOML {
-		out = codexConfig(data, server)
+		out = codexConfig(data, url)
 	} else {
-		out, err = jsonConfig(data, format, server)
+		out, err = jsonConfig(data, format, url)
 		if err != nil {
 			return err
 		}
@@ -304,36 +291,42 @@ func writeMCPConfig(file string, format mcpFormat, server stdioServer) error {
 	return os.Rename(tmp, file)
 }
 
-func jsonConfig(data []byte, format mcpFormat, server stdioServer) ([]byte, error) {
+func jsonConfig(data []byte, format mcpFormat, url string) ([]byte, error) {
 	config := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &config); err != nil {
 			return nil, fmt.Errorf("not valid JSON, left unchanged: %w", err)
 		}
 	}
-	key := map[mcpFormat]string{mcpServersJSON: "mcpServers", copilotJSON: "mcpServers", vscodeJSON: "servers", opencodeJSON: "mcp"}[format]
+	key := map[mcpFormat]string{mcpServersJSON: "mcpServers", cursorJSON: "mcpServers", copilotJSON: "mcpServers", vscodeJSON: "servers", opencodeJSON: "mcp"}[format]
 	servers := map[string]json.RawMessage{}
 	if raw, ok := config[key]; ok {
 		if err := json.Unmarshal(raw, &servers); err != nil {
 			return nil, fmt.Errorf("%s is not an object, left unchanged: %w", key, err)
 		}
 	}
-	var kapten, docs any
-	switch format {
-	case mcpServersJSON:
-		kapten = map[string]any{"command": server.command, "args": server.args}
-		docs = map[string]any{"type": "http", "url": docsMCPURL}
-	case copilotJSON:
-		kapten = map[string]any{"type": "local", "command": server.command, "args": server.args, "tools": []string{"*"}}
-		docs = map[string]any{"type": "http", "url": docsMCPURL, "tools": []string{"*"}}
-	case vscodeJSON:
-		kapten = map[string]any{"type": "stdio", "command": server.command, "args": server.args}
-		docs = map[string]any{"type": "http", "url": docsMCPURL}
-	case opencodeJSON:
-		kapten = map[string]any{"type": "local", "command": append([]string{server.command}, server.args...), "enabled": true}
-		docs = map[string]any{"type": "remote", "url": docsMCPURL, "enabled": true}
+	entry := func(url, clientID string) map[string]any {
+		switch format {
+		case cursorJSON:
+			server := map[string]any{"url": url}
+			if clientID != "" {
+				server["auth"] = map[string]any{"CLIENT_ID": clientID}
+			}
+			return server
+		case copilotJSON:
+			return map[string]any{"type": "http", "url": url, "tools": []string{"*"}}
+		case opencodeJSON:
+			server := map[string]any{"type": "remote", "url": url, "enabled": true}
+			if clientID != "" {
+				server["oauth"] = map[string]any{"clientId": clientID}
+			}
+			return server
+		default:
+			return map[string]any{"type": "http", "url": url}
+		}
 	}
-	for name, value := range map[string]any{"kapten": kapten, "kapten-docs": docs} {
+	clientID := map[mcpFormat]string{cursorJSON: cursorClientID, opencodeJSON: opencodeClientID}[format]
+	for name, value := range map[string]any{"kapten": entry(url, clientID), "kapten-docs": entry(docsMCPURL, "")} {
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return nil, err
@@ -356,7 +349,7 @@ var tomlTable = regexp.MustCompile(`^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$`)
 
 // codexConfig replaces the [mcp_servers.kapten] and [mcp_servers.kapten-docs]
 // tables of a Codex config.toml, keeping every other line as it was.
-func codexConfig(data []byte, server stdioServer) []byte {
+func codexConfig(data []byte, url string) []byte {
 	owned := func(table string) bool {
 		table = strings.ReplaceAll(strings.ReplaceAll(table, `"`, ""), " ", "")
 		for _, name := range []string{"kapten", "kapten-docs"} {
@@ -377,15 +370,11 @@ func codexConfig(data []byte, server stdioServer) []byte {
 		}
 	}
 	text := strings.TrimRight(strings.Join(kept, "\n"), "\n")
-	quoted := make([]string, len(server.args))
-	for i, arg := range server.args {
-		quoted[i] = strconv.Quote(arg)
-	}
 	var b strings.Builder
 	if text != "" {
 		b.WriteString(text + "\n\n")
 	}
-	fmt.Fprintf(&b, "[mcp_servers.kapten]\ncommand = %s\nargs = [%s]\n\n", strconv.Quote(server.command), strings.Join(quoted, ", "))
+	fmt.Fprintf(&b, "[mcp_servers.kapten]\nurl = %s\n\n", strconv.Quote(url))
 	fmt.Fprintf(&b, "[mcp_servers.kapten-docs]\nurl = %s\n", strconv.Quote(docsMCPURL))
 	return []byte(b.String())
 }

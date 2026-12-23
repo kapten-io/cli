@@ -76,8 +76,6 @@ func (a *App) referencePages(ctx context.Context) ([]referencePage, error) {
 		pages = append(pages, referencePage{group.name + ".mdx", body})
 		order = append(order, group.name)
 	}
-	pages = append(pages, referencePage{"mcp.mdx", cobraPage("mcp", "Serve Kapten operations as MCP tools to a coding agent, over stdio.", mcpIntro, a.mcpCommand(""))})
-	order = append(order, "mcp")
 	pages = append(pages, referencePage{"skills.mdx", cobraPage("skills", "Install the Kapten agent skill and MCP servers for coding agents.", skillsIntro, a.skillsCommand())})
 	order = append(order, "skills")
 	pages = append(pages, referencePage{"index.mdx", indexPage(root, groups)})
@@ -100,8 +98,6 @@ func (a *App) helpText(ctx context.Context, args []string) (string, error) {
 const authIntro = "`kapten login`, `kapten whoami` and `kapten logout` are shortcuts for the `kapten auth` commands of the same name. See [Authentication](/cli/authentication) for how logins, contexts and server mode work."
 
 const skillsIntro = "See [Coding agents](/cli/mcp) for what the skill and the MCP servers give an agent."
-
-const mcpIntro = "See [Coding agents](/cli/mcp) to configure an MCP client."
 
 func (a *App) groupPage(ctx context.Context, group referenceGroup) (string, error) {
 	help, err := a.helpText(ctx, []string{group.name})
@@ -321,7 +317,6 @@ func indexPage(root string, groups []referenceGroup) string {
 	for _, group := range groups {
 		fmt.Fprintf(&b, "| [`kapten %s`](%s/%s) | %s |\n", group.name, referenceRoute, group.name, cell(group.description))
 	}
-	fmt.Fprintf(&b, "| [`kapten mcp`](%s/mcp) | Serve Kapten operations as MCP tools to a coding agent |\n", referenceRoute)
 	b.WriteString("\n## Global flags\n\nThese flags work with every command.\n\n| Flag | Description |\n| --- | --- |\n")
 	for _, line := range sectionLines(root, "Flags:") {
 		if flag, ok := parseFlagLine(line); ok && !strings.Contains(flag[0], "--help-all") {

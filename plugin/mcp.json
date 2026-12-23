@@ -2,9 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
     "kapten": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@kapten/cli@latest", "mcp", "serve"]
+      "type": "streamable-http",
+      "url": "https://mcp.kapten.io/mcp"
     },
     "kapten-docs": {
       "type": "streamable-http",

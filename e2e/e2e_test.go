@@ -249,7 +249,7 @@ func TestVersionAndHelp(t *testing.T) {
 		t.Fatalf("version: %q", r.stdout)
 	}
 	help := k.ok("--help").stdout
-	for _, want := range []string{"Get started:", "login ", "whoami ", "Resources:", "projects ", "Create and manage projects", "mcp "} {
+	for _, want := range []string{"Get started:", "login ", "whoami ", "Resources:", "projects ", "Create and manage projects", "skills "} {
 		if !strings.Contains(help, want) {
 			t.Errorf("root help lacks %q:\n%s", want, help)
 		}

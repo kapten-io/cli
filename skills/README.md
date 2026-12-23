@@ -2,12 +2,12 @@
 
 Public [Agent Skills](https://agentskills.io) that teach coding agents to use Kapten. They ship with the CLI: embedded in the binary (package `skills`), declared in each release's packslip manifest, and published on docs.kapten.io.
 
-- `kapten/`: operating Kapten through the `kapten` CLI and `kapten mcp serve`, and its resource model.
+- `kapten/`: operating Kapten through the `kapten` CLI, and its resource model.
 
 ## Writing them
 
 - `SKILL.md` routes to the references and holds the rules every task needs; the details go in `references/`, one subject per file.
-- Teach discovery through `kapten … --help`, not command catalogs: the CLI's commands follow the API contract and change with it. Show only the commands and flags an agent cannot discover, such as login, contexts, server mode and MCP.
+- Teach discovery through `kapten … --help`, not command catalogs: the CLI's commands follow the API contract and change with it. Show only the commands and flags an agent cannot discover, such as login, contexts and server mode.
 - Link the product docs (`https://docs.kapten.io/<page>.md`) for concepts instead of copying them.
 - Never put internal URLs, hostnames other than the public endpoints, or credentials in a skill: it is published.
 

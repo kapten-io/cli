@@ -35,7 +35,7 @@ When `whoami` says the session ended, or a command fails with 401 after a refres
 
 ## Server mode (CI, containers, unattended agents)
 
-With an OAuth application's client ID in the environment, every command and `mcp serve` authenticate as that application, with no login and nothing saved:
+With an OAuth application's client ID in the environment, every command authenticates as that application, with no login and nothing saved:
 
 ```bash
 export KAPTEN_CLIENT_ID=cli_…

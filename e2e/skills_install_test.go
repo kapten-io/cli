@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -42,7 +43,7 @@ func TestSkillsInstallForDetectedAgents(t *testing.T) {
 		}
 	}
 	// The project already configures another MCP server.
-	writeFile(t, filepath.Join(k.home, ".mcp.json"), `{"mcpServers": {"other": {"command": "other"}}, "keep": true}`)
+	writeFile(t, filepath.Join(k.home, ".mcp.json"), `{"mcpServers": {"other": {"command": "other"}, "kapten": {"command": "kapten", "args": ["mcp", "serve"]}}, "keep": true}`)
 	writeFile(t, filepath.Join(k.home, ".codex/config.toml"), "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"other\"\n\n[mcp_servers.kapten]\ncommand = \"stale\"\nargs = []\n\n[profiles.p]\nmodel = \"y\"\n")
 
 	dry := k.ok("skills", "install", "--mcp", "--dry-run")
@@ -53,7 +54,7 @@ func TestSkillsInstallForDetectedAgents(t *testing.T) {
 		t.Fatalf("a dry run wrote the skill: %v", err)
 	}
 
-	r := k.ok("--context", "work", "skills", "install", "--mcp")
+	r := k.ok("skills", "install", "--mcp")
 	for _, want := range []string{".claude/skills/kapten (Claude Code)", ".agents/skills/kapten (Codex)", ".mcp.json (Claude Code)", ".codex/config.toml (Codex)"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("output does not mention %s:\n%s", want, r)
@@ -75,7 +76,7 @@ func TestSkillsInstallForDetectedAgents(t *testing.T) {
 		t.Fatalf("other entries were not kept: %v", config)
 	}
 	kapten := servers["kapten"].(map[string]any)
-	if kapten["command"] != binary || strings.Join(anyStrings(kapten["args"]), " ") != "--context work mcp serve" {
+	if len(kapten) != 2 || kapten["type"] != "http" || kapten["url"] != "https://mcp.kapten.io/mcp" {
 		t.Fatalf("kapten server: %v", kapten)
 	}
 	if docs := servers["kapten-docs"].(map[string]any); docs["url"] != "https://docs.kapten.io/mcp" {
@@ -87,7 +88,7 @@ func TestSkillsInstallForDetectedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(toml)
-	for _, want := range []string{"model = \"x\"", "[mcp_servers.other]", "[profiles.p]\nmodel = \"y\"", "[mcp_servers.kapten-docs]\nurl = \"https://docs.kapten.io/mcp\""} {
+	for _, want := range []string{"model = \"x\"", "[mcp_servers.other]", "[profiles.p]\nmodel = \"y\"", "[mcp_servers.kapten]\nurl = \"https://mcp.kapten.io/mcp\"\n", "[mcp_servers.kapten-docs]\nurl = \"https://docs.kapten.io/mcp\""} {
 		if !strings.Contains(text, want) {
 			t.Errorf("config.toml lost %q:\n%s", want, text)
 		}
@@ -119,22 +120,31 @@ func TestSkillsInstallGlobalForEachAgent(t *testing.T) {
 			t.Errorf("%s: %v", dir, err)
 		}
 	}
-	checks := map[string][2]string{
-		".claude.json":                   {"mcpServers", "command"},
-		".cursor/mcp.json":               {"mcpServers", "command"},
-		".copilot/mcp-config.json":       {"mcpServers", "command"},
-		".config/opencode/opencode.json": {"mcp", "command"},
-	}
-	for file, keys := range checks {
+	const url = "https://mcp.kapten.io/mcp"
+	for file, want := range map[string]struct {
+		key    string
+		kapten map[string]any
+	}{
+		".claude.json": {"mcpServers", map[string]any{"type": "http", "url": url}},
+		// Cursor and OpenCode only identify themselves when the entry says how.
+		".cursor/mcp.json":               {"mcpServers", map[string]any{"url": url, "auth": map[string]any{"CLIENT_ID": "https://cursor.com/oauth/mcp-client.json"}}},
+		".config/opencode/opencode.json": {"mcp", map[string]any{"type": "remote", "url": url, "enabled": true, "oauth": map[string]any{"clientId": "https://opencode.ai/oauth/opencode/client.json"}}},
+		".copilot/mcp-config.json":       {"mcpServers", map[string]any{"type": "http", "url": url, "tools": []any{"*"}}},
+	} {
 		config := readJSON(t, filepath.Join(k.home, file))
-		servers, ok := config[keys[0]].(map[string]any)
-		if !ok || servers["kapten"] == nil || servers["kapten-docs"] == nil {
-			t.Errorf("%s: %v", file, config)
-			continue
+		servers, _ := config[want.key].(map[string]any)
+		if !reflect.DeepEqual(servers["kapten"], want.kapten) {
+			t.Errorf("%s: kapten is %v, want %v", file, servers["kapten"], want.kapten)
 		}
-		if servers["kapten"].(map[string]any)[keys[1]] == nil {
-			t.Errorf("%s: kapten server has no %s", file, keys[1])
+		docs, _ := servers["kapten-docs"].(map[string]any)
+		if docs["url"] != "https://docs.kapten.io/mcp" || docs["auth"] != nil || docs["oauth"] != nil {
+			t.Errorf("%s: kapten-docs is %v", file, docs)
 		}
+	}
+	k.ok("--staging", "skills", "install", "--global", "--mcp", "--agent", "claude-code")
+	staging := readJSON(t, filepath.Join(k.home, ".claude.json"))["mcpServers"].(map[string]any)["kapten"].(map[string]any)
+	if staging["url"] != "https://mcp-staging.kapten.io/mcp" {
+		t.Errorf("staging: %v", staging)
 	}
 	if _, err := os.Stat(filepath.Join(k.home, ".codex/config.toml")); err != nil {
 		t.Error(err)
@@ -150,13 +160,4 @@ func TestSkillsInstallGlobalForEachAgent(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(k.home, ".cursor/mcp.json")); string(data) != "{not json" {
 		t.Fatalf("invalid JSON was changed: %q", data)
 	}
-}
-
-func anyStrings(v any) []string {
-	items, _ := v.([]any)
-	out := make([]string, len(items))
-	for i, item := range items {
-		out[i], _ = item.(string)
-	}
-	return out
 }
