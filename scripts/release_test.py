@@ -263,6 +263,45 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn(f"no build for {current}", run.stderr)
 
+    def test_formula_installs_the_archives_by_digest(self):
+        tap = self.base / "tap"
+        self.git("clone", "-q", str(self.state / "source.git"), str(tap))
+        dist = self.base / "dist"
+        dist.mkdir()
+        digests = {target: hashlib.sha256(target.encode()).hexdigest() for target in TARGETS}
+
+        def publish(version, **environment):
+            (dist / "checksums.txt").write_text("".join(
+                f"{digest}  kapten_{version}_{target}.tar.gz\n" for target, digest in digests.items()))
+            return subprocess.run([str(SCRIPTS / "release-formula"), f"v{version}", str(dist)],
+                                  env=dict(self.env, TAP_REMOTE=str(self.state / "source.git"), **environment),
+                                  capture_output=True, text=True, timeout=30)
+
+        def formula():
+            self.git("fetch", "-q", "origin", cwd=tap)
+            return self.git("show", "origin/main:Formula/kapten.rb", cwd=tap)
+
+        self.assertIn("Formula/kapten.rb", publish("1.2.3", GH_TOKEN="", DRY_RUN="1").stdout)
+        self.assertNotIn("Formula", self.git("ls-tree", "--name-only", "origin/main", cwd=tap))
+        # GH_TOKEN is only sent to github.com: the remote is a local copy
+        result = publish("1.2.3", GH_TOKEN="fixture")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for target, digest in digests.items():
+            entry = (f'v1.2.3/kapten_1.2.3_{target}.tar.gz"\n      sha256 "{digest}"')
+            self.assertEqual(entry in formula(), not target.startswith("windows"), target)
+
+        # A rerun of an older release leaves the newer formula
+        self.assertEqual(publish("1.10.0", GH_TOKEN="fixture").returncode, 0)
+        self.assertIn("already has v1.10.0", publish("1.9.0", GH_TOKEN="fixture").stdout)
+        self.assertIn("v1.10.0/", formula())
+
+        (dist / "checksums.txt").write_text("")
+        result = subprocess.run([str(SCRIPTS / "release-formula"), "v2.0.0", str(dist)],
+                                env=dict(self.env, TAP_REMOTE=str(self.state / "source.git"), GH_TOKEN="fixture"),
+                                capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing, duplicate, or invalid checksum", result.stderr)
+
     def test_development_build_uses_the_pinned_modules(self):
         config = (SCRIPTS.parent / "mise.toml").read_text()
         build = config.split("[tasks.build]\n", 1)[1].split("\n[tasks.", 1)[0]

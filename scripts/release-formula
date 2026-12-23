@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Publish the Homebrew formula of the CLI release vX.Y.Z to
+# kapten-io/homebrew-tap: Formula/kapten.rb installs the release's archives,
+# pinned by their digests in DIST/checksums.txt.
+#
+#   release-formula vX.Y.Z DIST
+#
+# GH_TOKEN may push to kapten-io/homebrew-tap. With DRY_RUN=1 it pushes
+# nothing and prints the commit instead; TAP_REMOTE may then replace the
+# repository URL with a local copy.
+set -euo pipefail
+
+source "$(dirname "$0")/release-common"
+usage() {
+  echo "usage: release-formula vX.Y.Z DIST" >&2
+  exit 2
+}
+[[ $# -eq 2 ]] || usage
+version="$(release_version "$1")" || usage
+checksums="$2/checksums.txt"
+: "${DRY_RUN:=}"
+[[ -n "$DRY_RUN" ]] || : "${GH_TOKEN:?GH_TOKEN must be set}"
+
+# The url and digest of the archive for $1 (darwin_arm64...)
+archive() {
+  local name="kapten_${version}_$1.tar.gz" digest
+  digest="$(release_checksum "$checksums" "$name")" || return 1
+  printf '      url "https://github.com/kapten-io/cli/releases/download/v%s/%s"\n' "$version" "$name"
+  printf '      sha256 "%s"' "$digest"
+}
+darwin_arm64="$(archive darwin_arm64)"
+darwin_amd64="$(archive darwin_amd64)"
+linux_arm64="$(archive linux_arm64)"
+linux_amd64="$(archive linux_amd64)"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+git clone --quiet --depth 1 --branch main \
+  ${GH_TOKEN:+--config "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"} \
+  "${TAP_REMOTE:-https://github.com/kapten-io/homebrew-tap.git}" "$work/tap"
+cd "$work/tap"
+
+published="$(sed -n 's|.*/releases/download/v\([^/]*\)/.*|\1|p' Formula/kapten.rb 2>/dev/null | head -1 || true)"
+if [[ -n "$published" ]] && ! release_newer "$version" "$published"; then
+  echo "kapten-io/homebrew-tap already has v$published, not older than v$version"
+  exit 0
+fi
+
+mkdir -p Formula
+cat >Formula/kapten.rb <<RUBY
+# Written by each release of kapten-io/cli (scripts/release-formula).
+class Kapten < Formula
+  desc "Manage Kapten resources from the command-line"
+  homepage "https://github.com/kapten-io/cli"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+$darwin_arm64
+    end
+    on_intel do
+$darwin_amd64
+    end
+  end
+
+  on_linux do
+    on_arm do
+$linux_arm64
+    end
+    on_intel do
+$linux_amd64
+    end
+  end
+
+  def install
+    bin.install "kapten"
+    generate_completions_from_executable(bin/"kapten", "completion")
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/kapten --version")
+  end
+end
+RUBY
+
+git add Formula/kapten.rb
+git -c user.name="kapten-release[bot]" -c user.email="kapten-release[bot]@users.noreply.github.com" \
+  commit --quiet -m "kapten v$version" \
+  -m "Release notes: https://github.com/kapten-io/cli/releases/tag/v$version"
+if [[ -n "$DRY_RUN" ]]; then
+  git show HEAD
+  exit 0
+fi
+git push --quiet origin main
+echo "Published the formula of v$version to https://github.com/kapten-io/homebrew-tap"
