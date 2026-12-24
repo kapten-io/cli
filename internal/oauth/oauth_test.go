@@ -333,3 +333,43 @@ func TestClientAssertion(t *testing.T) {
 		t.Fatal("garbage accepted")
 	}
 }
+
+// RFC 8628 §3.2: the user opens the verification URIs in a browser.
+func TestStartDeviceAcceptsOnlyWebPages(t *testing.T) {
+	const page = "https://auth.example.com/device"
+	for _, test := range []struct {
+		name, uri, complete, code string
+		ok                        bool
+	}{
+		{name: "https", uri: page, complete: page + "?user_code=A", code: "A", ok: true},
+		{name: "http", uri: "http://localhost:9200/device", code: "A", ok: true},
+		{name: "file", uri: page, complete: "file:///tmp/page.html", code: "A"},
+		{name: "path", uri: page, complete: "/tmp/page.html", code: "A"},
+		{name: "network path", uri: page, complete: `\\files.example.com\page.html`, code: "A"},
+		{name: "other scheme", uri: "app://device", code: "A"},
+		{name: "option", uri: "-a", code: "A"},
+		{name: "no host", uri: "https:///device", code: "A"},
+		{name: "user info", uri: "https://auth.example.com@example.org/device", code: "A"},
+		{name: "control character", uri: page + "\x1b[2J", code: "A"},
+		{name: "control character in the code", uri: page, code: "A\x1b[2J"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"device_code": "device", "user_code": test.code,
+					"verification_uri": test.uri, "verification_uri_complete": test.complete,
+				})
+			}))
+			defer server.Close()
+			client, _ := newClient()
+			device, err := client.StartDevice(context.Background(), oauth.Metadata{DeviceAuthorizationEndpoint: server.URL}, clientID, "", mustKey(t))
+			if test.ok != (err == nil) {
+				t.Fatalf("device = %+v, err = %v", device, err)
+			}
+			if test.ok && (device.VerificationURI != test.uri || device.VerificationURIComplete != test.complete) {
+				t.Fatalf("device = %+v", device)
+			}
+		})
+	}
+}

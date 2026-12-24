@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kapten-io/cli/internal/dpop"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -193,8 +194,31 @@ func (c *Client) StartDevice(ctx context.Context, metadata Metadata, clientID, s
 	if device.DeviceCode == "" || device.UserCode == "" || device.VerificationURI == "" {
 		return DeviceAuthorization{}, errors.New("device authorization: incomplete response")
 	}
+	if strings.ContainsFunc(device.UserCode, unicode.IsControl) {
+		return DeviceAuthorization{}, errors.New("device authorization: invalid user_code")
+	}
+	var err error
+	if device.VerificationURI, err = webPage(device.VerificationURI); err != nil {
+		return DeviceAuthorization{}, fmt.Errorf("device authorization: verification_uri %w", err)
+	}
+	if device.VerificationURIComplete != "" {
+		if device.VerificationURIComplete, err = webPage(device.VerificationURIComplete); err != nil {
+			return DeviceAuthorization{}, fmt.Errorf("device authorization: verification_uri_complete %w", err)
+		}
+	}
 
 	return device, nil
+}
+
+// webPage returns raw as an escaped URL, or an error unless it is the
+// address of a web page.
+func webPage(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+		return "", errors.New("is not the address of a web page")
+	}
+
+	return u.String(), nil
 }
 
 // PollDevice polls the token endpoint until the user approves, denies, or
