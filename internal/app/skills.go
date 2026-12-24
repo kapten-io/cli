@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/kapten-io/cli/internal/fileutil"
 	"github.com/kapten-io/cli/skills"
 )
 
@@ -297,11 +298,7 @@ func writeMCPConfig(file string, format mcpFormat, server stdioServer) error {
 	if info, err := os.Stat(file); err == nil {
 		mode = info.Mode().Perm()
 	}
-	tmp := file + ".kapten-tmp"
-	if err := os.WriteFile(tmp, out, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, file)
+	return fileutil.Replace(file, out, mode)
 }
 
 func jsonConfig(data []byte, format mcpFormat, server stdioServer) ([]byte, error) {
