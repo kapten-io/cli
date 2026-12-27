@@ -15,14 +15,14 @@ func TestShellCompletionQueriesIntegration(t *testing.T) {
 			args []string
 			want []string
 		}{
-			{[]string{request, ""}, []string{"auth", "mcp", "projects"}},
+			{[]string{request, ""}, []string{"auth", "projects", "skills"}},
 			{[]string{request, "a"}, []string{"auth", "applications"}},
 			{[]string{request, "projects", ""}, []string{"create", "get", "list", "update", "delete"}},
 			{[]string{request, "auth", ""}, []string{"login", "list", "use", "logout"}},
 			{[]string{request, "auth", "l"}, []string{"login", "list", "logout"}},
-			{[]string{request, "m"}, []string{"mcp"}},
-			{[]string{request, "mcp", ""}, []string{"serve"}},
-			{[]string{request, "mcp", "serve", "--request"}, []string{"--request-timeout"}},
+			{[]string{request, "sk"}, []string{"skills"}},
+			{[]string{request, "skills", ""}, []string{"install"}},
+			{[]string{request, "skills", "install", "--m"}, []string{"--mcp"}},
 		}
 		for _, test := range cases {
 			t.Run(strings.Join(test.args, "/"), func(t *testing.T) {

@@ -36,10 +36,8 @@ const stagingContext = "staging"
 const paginatedRecordsFilter = `.body | if type == "object" and has("records") then .records else . end`
 
 type App struct {
-	In       io.Reader
-	Out, Err io.Writer
-	// MCPExecutable overrides the adjacent pinned helper for embedding/tests.
-	MCPExecutable   string
+	In              io.Reader
+	Out, Err        io.Writer
 	Version, Commit string
 	BuildDate       string
 	warnedFile      bool
@@ -91,16 +89,10 @@ func (a *App) RunContext(runCtx context.Context, argv []string) error {
 		fmt.Fprintf(a.Out, "kapten %s (commit %s, built %s)\n", a.Version, a.Commit, a.BuildDate)
 		return nil
 	}
-	if len(args) >= 2 && args[0] == "help" && args[1] == "mcp" {
-		return a.mcpContext(runCtx, append(append([]string{}, args[2:]...), "--help"), opts.Context)
-	}
 	if len(args) >= 2 && args[0] == "help" && args[1] == "skills" {
 		return a.skillsContext(runCtx, append(append([]string{}, args[2:]...), "--help"))
 	}
 	for i, arg := range beforeDelimiter(args) {
-		if arg == "mcp" {
-			return a.mcpContext(runCtx, append(append([]string{}, args[:i]...), args[i+1:]...), opts.Context)
-		}
 		if arg == "skills" {
 			return a.skillsContext(runCtx, append(append([]string{}, args[:i]...), args[i+1:]...))
 		}

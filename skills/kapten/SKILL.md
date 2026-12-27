@@ -1,6 +1,6 @@
 ---
 name: kapten
-description: Operates Kapten through the kapten CLI and its MCP server, and explains Kapten's resource model. Use when deploying or inspecting Kapten projects, environments, clusters, applications, jobs, databases or pipelines, logging in to Kapten, running Kapten from CI, or connecting an agent to Kapten.
+description: Operates Kapten through the kapten CLI, and explains Kapten's resource model. Use when deploying or inspecting Kapten projects, environments, clusters, applications, jobs, databases or pipelines, logging in to Kapten, running Kapten from CI, or connecting an agent to Kapten.
 compatibility: Live operations need the kapten CLI, network access to Kapten and a login or OAuth application credentials. Conceptual questions need neither.
 ---
 

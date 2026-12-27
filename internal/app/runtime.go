@@ -47,7 +47,7 @@ func selectedContext(name string) (contextstore.Context, error) {
 	return selected, nil
 }
 
-// Both resource commands and MCP delegation use the same auth/request runtime.
+// newResourceRuntime runs resource commands with the credentials of selected.
 func (a *App) newResourceRuntime(ctx context.Context, selected contextstore.Context) (*restish.CLI, error) {
 	path, err := spec.Path()
 	if err != nil {

@@ -34,7 +34,7 @@ const expiryMargin = 30 * time.Second
 // refreshes would make auth revoke the whole grant.
 var refreshMu sync.Mutex
 
-// contextAuth is the Restish auth handler of resource commands and MCP: it
+// contextAuth is the Restish auth handler of resource commands: it
 // keeps credentials in Kapten's keychain/file store, never Restish's token
 // cache, and signs every request itself.
 type contextAuth struct {

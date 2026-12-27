@@ -67,7 +67,6 @@ Get started:
 Resources:
 %s
 Coding agents:
-  mcp          Serve Kapten operations over local stdio MCP
   skills       Install the agent skill and MCP servers for coding agents
 
 Other:
@@ -92,7 +91,7 @@ Use "kapten <command> --help" for more information about a command.
 `
 
 // rewriteHelp gives generated help pages Kapten's wording: real group
-// descriptions and, on the root page, the login and MCP commands the
+// descriptions and, on the root page, the login and skills commands the
 // embedded runtime does not know about.
 func rewriteHelp(help string, root bool) string {
 	help = taggedSummary.ReplaceAllStringFunc(help, func(match string) string {

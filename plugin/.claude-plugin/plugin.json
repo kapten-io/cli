@@ -1,6 +1,6 @@
 {
   "name": "kapten",
-  "description": "Operate Kapten from coding agents: the kapten and kapten-docs skills, the Kapten MCP server (kapten mcp serve) and the docs MCP server.",
+  "description": "Operate Kapten from coding agents: the kapten and kapten-docs skills, the Kapten MCP server and the docs MCP server.",
   "author": {
     "name": "Kapten",
     "url": "https://kapten.io"
@@ -11,8 +11,8 @@
   "keywords": ["kapten", "kubernetes", "deployment", "paas", "mcp"],
   "mcpServers": {
     "kapten": {
-      "command": "npx",
-      "args": ["-y", "@kapten/cli@latest", "mcp", "serve"]
+      "type": "http",
+      "url": "https://mcp.kapten.io/mcp"
     },
     "kapten-docs": {
       "type": "http",

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write the npm packages of a release from its archives: one package per
-# platform holding kapten and restish-mcp, and @kapten/cli, a launcher that
+# platform holding kapten, and @kapten/cli, a launcher that
 # depends on them optionally so npm installs only the matching one.
 set -euo pipefail
 
@@ -55,7 +55,7 @@ while IFS= read -r target; do
     tar -xzf "$dist/$archive" -C "$package/bin"
   fi
   mv "$package/bin/README.md" "$package/README.md"
-  chmod 0755 "$package/bin/kapten$suffix" "$package/bin/restish-mcp$suffix"
+  chmod 0755 "$package/bin/kapten$suffix"
   platforms+=("$node_os-$node_cpu")
   python3 - "$package/package.json" "$version" "$node_os" "$node_cpu" <<'PY'
 import json, sys

@@ -52,12 +52,12 @@ func TestReferenceDocumentsEveryCommand(t *testing.T) {
 			t.Errorf("auth.mdx does not document %s", command)
 		}
 	}
-	if !strings.Contains(read("mcp.mdx"), "\n## kapten mcp serve\n") || !strings.Contains(read("index.mdx"), "`--context string`") {
-		t.Error("the mcp page or the global flags are missing")
+	if !strings.Contains(read("skills.mdx"), "\n## kapten skills install\n") || !strings.Contains(read("index.mdx"), "`--context string`") {
+		t.Error("the skills page or the global flags are missing")
 	}
 	// Outside code, < and { would be parsed as JSX by MDX.
 	code := regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
-	for _, name := range []string{"applications.mdx", "auth.mdx", "environments.mdx", "index.mdx", "mcp.mdx"} {
+	for _, name := range []string{"applications.mdx", "auth.mdx", "environments.mdx", "index.mdx", "skills.mdx"} {
 		if text := code.ReplaceAllString(read(name), ""); strings.ContainsAny(text, "<{") {
 			t.Errorf("%s has unescaped < or { outside code", name)
 		}
