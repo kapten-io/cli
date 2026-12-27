@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -572,6 +573,63 @@ func TestAPIErrors(t *testing.T) {
 		t.Fatalf("-o json keeps the error document on stdout for scripts:\n%s", r)
 	}
 	k.fails("", "projects", "get", "not-a-uuid")
+}
+
+func TestWritesWaitOutTheRateLimit(t *testing.T) {
+	for name, test := range map[string]struct {
+		status, refusals int
+		args             []string
+		wantSent         int
+		wantCode         int
+	}{
+		"refused once":       {status: http.StatusTooManyRequests, refusals: 1, wantSent: 2},
+		"refused every time": {status: http.StatusTooManyRequests, refusals: 9, wantSent: 3, wantCode: 1},
+		// The write may have run: it is never repeated.
+		"server error":     {status: http.StatusServiceUnavailable, refusals: 1, wantSent: 1, wantCode: 1},
+		"with TLS options": {status: http.StatusTooManyRequests, refusals: 1, args: []string{"--rsh-insecure"}, wantSent: 1, wantCode: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := newKapten(t)
+			api, err := url.Parse(k.mock.APIURL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(api) }}
+			var sent []string
+			limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					body, _ := io.ReadAll(r.Body)
+					sent = append(sent, string(body))
+					if len(sent) <= test.refusals {
+						w.Header().Set("Retry-After", "1")
+						w.WriteHeader(test.status)
+						return
+					}
+					r.Body = io.NopCloser(bytes.NewReader(body))
+				}
+				proxy.ServeHTTP(w, r)
+			}))
+			t.Cleanup(limited.Close)
+			k.extra = []string{"KAPTEN_API_URL=" + limited.URL}
+			if r := k.login(); r.code != 0 {
+				t.Fatalf("login:\n%s", r)
+			}
+
+			r := k.run(append([]string{"projects", "create", "name:", "shop,", "description:", "store"}, test.args...)...)
+			if r.code != test.wantCode || len(sent) != test.wantSent {
+				t.Fatalf("sent %d times, want %d; want exit %d:\n%s", len(sent), test.wantSent, test.wantCode, r)
+			}
+			for _, body := range sent {
+				if body != sent[0] || !strings.Contains(body, "shop") {
+					t.Fatalf("bodies = %q, want the same one each time", sent)
+				}
+			}
+			if said := strings.Contains(r.stderr, "too many requests, trying again in 1s"); said != (test.wantSent > 1) {
+				t.Fatalf("a wait is said on stderr:\n%s", r)
+			}
+		})
+	}
 }
 
 func TestUnreachableServices(t *testing.T) {

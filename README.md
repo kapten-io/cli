@@ -157,6 +157,10 @@ included. API errors print one line to stderr and exit with
 status 1, so stdout only ever holds results; with `-o json` the error document
 goes to stdout for scripts.
 
+When the API answers `429 Too Many Requests`, a command waits the time its
+`Retry-After` header asks for, up to a minute, and sends the request again,
+twice at most. It says so on stderr.
+
 ### Deploys
 
 A command that starts a run, such as `kapten applications deploy`, follows it
