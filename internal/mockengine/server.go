@@ -191,6 +191,10 @@ func Build(data []byte) (*Server, error) {
 			response := nop.Responses.Codes.GetOrZero(strconv.Itoa(fixture.Status))
 			if response.Content != nil && response.Content.Len() > 0 {
 				media := response.Content.GetOrZero("application/json")
+				if media == nil && fixture.Ignored {
+					// No generated command shows a file or an answer that streams.
+					continue
+				}
 				if media == nil {
 					return nil, fmt.Errorf("%s: unsupported response content", op.OperationID)
 				}
@@ -505,7 +509,19 @@ func normalizeValue(value any, schema *openapi3.Schema, key string) any {
 	for _, ref := range schema.AnyOf {
 		value = normalizeValue(value, ref.Value, key)
 	}
-	if _, ok := value.(string); ok {
+	// The generator fills the first schema of a oneOf, with the type of any of them.
+	if object, ok := value.(map[string]any); ok && schema.Discriminator != nil && len(schema.OneOf) > 0 {
+		for name, ref := range schema.Discriminator.Mapping {
+			if ref == schema.OneOf[0].Ref {
+				object[schema.Discriminator.PropertyName] = name
+			}
+		}
+	}
+	if text, ok := value.(string); ok {
+		// It also ignores maxLength for a text with a pattern.
+		if schema.MaxLength != nil && uint64(len(text)) > *schema.MaxLength {
+			return text[:*schema.MaxLength]
+		}
 		switch schema.Format {
 		case "uuid":
 			hash := sha256.Sum256([]byte("731/" + key))

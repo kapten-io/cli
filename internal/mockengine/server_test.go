@@ -237,3 +237,73 @@ func TestMockFixturesRemainStableAcrossHTTPServers(t *testing.T) {
 		t.Fatalf("fixture contract failures: %v / %v", first.Errors(), second.Errors())
 	}
 }
+
+// The generator does not respect these on its own: the type of a oneOf, and the maxLength of
+// a text with a pattern. An operation that is no command may stream its answer.
+func TestFixturesFollowTheirSchemas(t *testing.T) {
+	kinds, schemas, mapping := []string{"A", "B", "C", "D"}, "", ""
+	refs := ""
+	for _, kind := range kinds {
+		refs += fmt.Sprintf("\n        - $ref: '#/components/schemas/%s'", kind)
+		mapping += fmt.Sprintf("\n          %s: '#/components/schemas/%s'", kind, kind)
+		schemas += fmt.Sprintf(`
+    %s:
+      type: object
+      required: [type, of_%s, version]
+      properties:
+        type: {type: string}
+        of_%s: {type: string}
+        version: {type: string, pattern: '^1\.[0-9]+$', maxLength: 5}`, kind, kind, kind)
+	}
+	operation := func(id, extension string) string {
+		return fmt.Sprintf(`
+  /%s:
+    post:
+      operationId: %s
+      %s
+      tags: [things]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/any'}}}
+      responses: {"204": {description: Done}}`, id, id, extension)
+	}
+	paths := ""
+	for i := range 8 {
+		paths += operation(fmt.Sprintf("create%d", i), fmt.Sprintf("x-cli-name: create%d", i))
+	}
+	server := New(t, []byte(`openapi: 3.0.3
+info: {title: Test, version: "1"}
+paths:
+  /stream:
+    get:
+      operationId: follow
+      x-cli-ignore: true
+      responses: {"200": {description: Events, content: {text/event-stream: {schema: {type: string}}}}}`+paths+`
+components:
+  schemas:
+    any:
+      oneOf:`+refs+`
+      discriminator:
+        propertyName: type
+        mapping:`+mapping+schemas+"\n"))
+	if len(server.Operations) != 8 {
+		t.Fatalf("%d operations, want the 8 that are commands", len(server.Operations))
+	}
+	for _, operation := range server.Operations {
+		request, err := http.NewRequest(operation.Method, server.URL+operation.Path, bytes.NewReader(operation.Body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer synthetic-contract")
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Errorf("%s with %s: %d %.200s", operation.ID, operation.Body, response.StatusCode, answer)
+		}
+	}
+}
