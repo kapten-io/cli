@@ -27,10 +27,9 @@ var tlsOptions = []string{
 // WaitOutRateLimit makes the writes of the process's command wait out the
 // API's rate limit. Restish takes no transport from an embedder and uses
 // http.DefaultTransport, so main calls it once, before the command runs.
-// Commands with TLS options keep Go's transport, and the MCP server, whose
-// calls have a deadline, leaves the retry to the agent.
+// Commands with TLS options keep Go's transport.
 func WaitOutRateLimit(args []string, log io.Writer) {
-	if words := commandWords(args); os.Getenv("RSH_INSECURE") != "" || (len(words) > 0 && words[0] == "mcp") {
+	if os.Getenv("RSH_INSECURE") != "" {
 		return
 	}
 	for _, option := range tlsOptions {
