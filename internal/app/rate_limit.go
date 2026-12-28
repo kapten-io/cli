@@ -48,11 +48,13 @@ func WaitOutRateLimit(args []string, log io.Writer) {
 type rateLimitTransport struct {
 	inner http.RoundTripper
 	log   io.Writer
+	// reads makes reads wait too, for the requests that Restish does not send.
+	reads bool
 }
 
 func (t rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Only the API takes a Bearer token: a login has its own retries.
-	retried := req.Method != http.MethodGet && req.Method != http.MethodHead &&
+	retried := (t.reads || req.Method != http.MethodGet && req.Method != http.MethodHead) &&
 		strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ")
 	hasBody := req.Body != nil && req.Body != http.NoBody
 	for attempt := 0; ; attempt++ {

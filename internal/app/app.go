@@ -116,15 +116,16 @@ func (a *App) RunContext(runCtx context.Context, argv []string) error {
 			break
 		}
 	}
-	if len(args) > 2 && args[0] == "help" && args[1] == sandboxGroup {
-		args = []string{args[1], args[2], "--help"}
+	own := args
+	if len(args) > 2 && args[0] == "help" {
+		own = []string{args[1], args[2], "--help"}
 	}
-	if len(args) > 1 && args[0] == sandboxGroup {
-		if _, ok := a.sandboxCommand(args[1]); ok {
-			return a.sandboxContext(runCtx, args[1:])
+	if len(own) > 1 && own[0] == sandboxGroup {
+		if _, ok := a.sandboxCommand(own[1]); ok {
+			return a.sandboxContext(runCtx, own[1:])
 		}
 	}
-	return a.resourceWithContext(runCtx, args, opts.Context, opts.Help)
+	return a.resourceWithContext(runCtx, args, opts.Context, opts.Help || isSandboxGroupHelp(args))
 }
 
 func (a *App) resourceWithContext(runCtx context.Context, args []string, name string, showHelp bool) error {
@@ -250,7 +251,7 @@ func withPaginatedOutputDefaults(args []string) []string {
 	if outputOptionsSet(args) || os.Getenv("RSH_OUTPUT_FORMAT") != "" || os.Getenv("RSH_FILTER") != "" {
 		// The collected answer names the page after the last one it holds.
 		if collect && !filterSet(args) && os.Getenv("RSH_FILTER") == "" && !rawOutputSet(args) {
-			args = addDefaults(args, "--rsh-filter", collectedPagesFilter(pageLimit(args)))
+			args = addDefaults(args, "--rsh-filter", collectedPagesFilter(pageLimit(args), every))
 		}
 		return args
 	}
@@ -268,10 +269,11 @@ func withPaginatedOutputDefaults(args []string) []string {
 
 // collectedPagesFilter keeps the collected envelope, whose pagination is the
 // first page's, and sets next_page to the page that holds the first record left
-// out, for pages of limit records. A list with page tokens has none left: the
-// envelope holds the token of the second page.
-func collectedPagesFilter(limit int) string {
-	return fmt.Sprintf(`.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / %d | floor) end) elif type == "object" then del(.next_page_token) else . end`, limit)
+// out, for pages of limit records. The envelope of a list with page tokens holds
+// the token of the second page, which is only right when it holds one page: it goes
+// with every page, or with more records than a page has.
+func collectedPagesFilter(limit int, every bool) string {
+	return fmt.Sprintf(`.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / %d | floor) end) elif type == "object" and (%t or (.records | type) == "array" and (.records | length) > %d) then del(.next_page_token) else . end`, limit, every, limit)
 }
 
 // defaultPageLimit is the Engine's page size when the caller sets none.

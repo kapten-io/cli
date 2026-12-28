@@ -184,7 +184,9 @@ kapten sandboxes download <project-id> <environment-id> <sandbox-template-id> <s
 `exec` prints the output as it comes and exits with the command's exit code. It
 exits 255 when the command did not start or its end is not known. When the
 connection breaks, it follows the output again from where it was, and never
-starts the command twice. Ctrl-C stops the command, and exits 130.
+starts the command twice. Ctrl-C stops the command, and exits 130. A reader of
+the output that leaves (`| head`) stops it too. The sandbox keeps the first
+10 MiB of each output: `exec` says on stderr when it is cut.
 
 `upload` and `download` copy one file of up to 64 MiB. A download that breaks
 off leaves the file of this machine as it was.

@@ -98,9 +98,9 @@ func sandboxSetup(t *testing.T, sandbox *fakeSandbox) {
 	server := httptest.NewServer(sandbox)
 	t.Cleanup(server.Close)
 	loginTo(t, server.URL)
-	wait, has := outputRetryWait, hasSandboxes
+	wait, idle, has := outputRetryWait, outputIdle, hasSandboxes
 	outputRetryWait, hasSandboxes = time.Microsecond, func() bool { return true }
-	t.Cleanup(func() { outputRetryWait, hasSandboxes = wait, has })
+	t.Cleanup(func() { outputRetryWait, outputIdle, hasSandboxes = wait, idle, has })
 }
 
 func runSandbox(t *testing.T, command string, args ...string) (string, string, error) {
@@ -196,9 +196,12 @@ func TestExecSaysWhenItDoesNotKnowTheEnd(t *testing.T) {
 		"half an answer":         {&fakeSandbox{start: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"id":`)) }}, []string{"no answer", "may run"}, 0},
 		"a command that is gone": {&fakeSandbox{outputs: []http.HandlerFunc{refuse(http.StatusNotFound, "no such command")}}, []string{"proc-1", "may still run", "no such command"}, 1},
 		"a cluster that is away": {&fakeSandbox{outputs: []http.HandlerFunc{refuse(http.StatusServiceUnavailable, "away")}}, []string{"proc-1", "may still run", "away"}, 1 + outputRetries},
+		"a cluster that goes":    {&fakeSandbox{outputs: []http.HandlerFunc{says(": keep-alive", `data: {"type":"error","message":"away"}`)}}, []string{"proc-1", "may still run", "away"}, 1 + outputRetries},
+		"a dead connection":      {&fakeSandbox{outputs: []http.HandlerFunc{silent}}, []string{"proc-1", "may still run", "says nothing"}, 1 + outputRetries},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sandboxSetup(t, test.sandbox)
+			outputIdle = 50 * time.Millisecond
 			_, _, err := runSandbox(t, "exec", "--", "ls")
 			if ExitCode(err) != exitNotRun || IsRenderedAPIError(err) {
 				t.Fatalf("err = %v with %d, want %d and a reason", err, ExitCode(err), exitNotRun)
@@ -217,20 +220,91 @@ func TestExecSaysWhenItDoesNotKnowTheEnd(t *testing.T) {
 	}
 }
 
+// silent opens an output and says nothing.
+func silent(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	w.(http.Flusher).Flush()
+	<-r.Context().Done()
+}
+
 func TestAnInterruptedExecStopsTheCommand(t *testing.T) {
-	ctx, interrupt := context.WithCancel(context.Background())
-	sandbox := &fakeSandbox{outputs: []http.HandlerFunc{func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		interrupt()
-		<-r.Context().Done()
-	}}}
+	var interrupt func()
+	during := func(answer http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			interrupt()
+			time.Sleep(20 * time.Millisecond)
+			answer(w, r)
+		}
+	}
+	for name, test := range map[string]struct {
+		sandbox *fakeSandbox
+		stopped int
+		says    string
+	}{
+		"while it runs":         {&fakeSandbox{outputs: []http.HandlerFunc{during(silent)}}, 1, "is stopped"},
+		"while it starts":       {&fakeSandbox{start: during(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"id":"proc-1"}`)) })}, 1, "is stopped"},
+		"before a refusal":      {&fakeSandbox{start: during(refuse(http.StatusConflict, "suspended"))}, 0, "suspended"},
+		"before a lost command": {&fakeSandbox{start: during(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })}, 0, "may run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sandboxSetup(t, test.sandbox)
+			ctx, cancel := context.WithCancel(context.Background())
+			interrupt = cancel
+			err := New(io.Discard, io.Discard).RunContext(ctx, []string{"kapten", "sandboxes", "exec", "p", "e", "t", "s", "--", "sleep", "100"})
+			test.sandbox.mu.Lock()
+			defer test.sandbox.mu.Unlock()
+			if ExitCode(err) != exitInterrupted || test.sandbox.stopped != test.stopped || !strings.Contains(err.Error(), test.says) {
+				t.Errorf("err = %v, stopped %d times", err, test.sandbox.stopped)
+			}
+		})
+	}
+}
+
+// writerFunc is who reads the output.
+type writerFunc func([]byte) (int, error)
+
+func (w writerFunc) Write(data []byte) (int, error) { return w(data) }
+
+func TestExecAndWhoReadsItsOutput(t *testing.T) {
+	sandbox := &fakeSandbox{outputs: []http.HandlerFunc{says(wrote("stdout", "one"), ": keep-alive", wrote("stdout", "two"), exited(0))}}
 	sandboxSetup(t, sandbox)
-	err := New(io.Discard, io.Discard).RunContext(ctx, []string{"kapten", "sandboxes", "exec", "p", "e", "t", "s", "--", "sleep", "100"})
-	sandbox.mu.Lock()
-	defer sandbox.mu.Unlock()
-	if ExitCode(err) != exitInterrupted || sandbox.stopped != 1 {
-		t.Errorf("err = %v, stopped %d times", err, sandbox.stopped)
+	outputIdle = 100 * time.Millisecond
+	exec := func(out writerFunc) error {
+		return New(out, io.Discard).Run([]string{"kapten", "sandboxes", "exec", "p", "e", "t", "s", "--", "ls"})
+	}
+	read := ""
+	if err := exec(func(data []byte) (int, error) {
+		time.Sleep(2 * outputIdle)
+		read += string(data)
+		return len(data), nil
+	}); err != nil || read != "onetwo" || len(sandbox.asked) != 1 {
+		t.Errorf("a slow reader gets %q from %d streams, %v", read, len(sandbox.asked), err)
+	}
+	err := exec(func([]byte) (int, error) { return 0, errors.New("broken pipe") })
+	if ExitCode(err) != exitNotRun || sandbox.stopped != 1 || !strings.Contains(err.Error(), "broken pipe") {
+		t.Errorf("a reader that leaves: %v, stopped %d times", err, sandbox.stopped)
+	}
+}
+
+func TestExecSaysThatAnOutputIsCut(t *testing.T) {
+	for size, cut := range map[int]bool{maxSandboxOutput: false, maxSandboxOutput + 1: true} {
+		sandboxSetup(t, &fakeSandbox{outputs: []http.HandlerFunc{says(wrote("stdout", strings.Repeat("a", size)), exited(4))}})
+		out, stderr, err := runSandbox(t, "exec", "--", "ls")
+		if len(out) != size || ExitCode(err) != 4 || strings.Contains(stderr, "output is cut") != cut {
+			t.Errorf("%d bytes: shows %d, says %q, %v", size, len(out), stderr, err)
+		}
+	}
+}
+
+func TestSandboxRequestsWaitOutTheRateLimit(t *testing.T) {
+	limited := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "1")
+		refuse(http.StatusTooManyRequests, "slow down")(w, r)
+	}
+	sandbox := &fakeSandbox{outputs: []http.HandlerFunc{limited, says(exited(0))}}
+	sandboxSetup(t, sandbox)
+	if _, stderr, err := runSandbox(t, "exec", "--", "ls"); err != nil || stderr != "kapten: too many requests, trying again in 1s\n" {
+		t.Errorf("%v, says %q", err, stderr)
 	}
 }
 
@@ -307,6 +381,12 @@ func TestFilesGoInAndOutOfASandbox(t *testing.T) {
 	if got, _ := os.ReadFile("copy"); string(got) != "\x00\xff" {
 		t.Errorf("it replaced the file with %q", got)
 	}
+	sandbox.file = func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusMovedPermanently)
+	}
+	if _, _, err := runSandbox(t, "upload", "a b.bin"); err == nil || !strings.Contains(err.Error(), "HTTP 301") {
+		t.Errorf("an upload that is sent elsewhere: %v", err)
+	}
 	sandbox.file = refuse(http.StatusNotFound, "no such file")
 	if _, _, err := runSandbox(t, "download", "none"); err == nil || err.Error() != "no such file (HTTP 404 Not Found)" {
 		t.Errorf("a missing file: %v", err)
@@ -362,6 +442,9 @@ func TestTheListOfSandboxesShowsEveryPage(t *testing.T) {
 	if envelope := list("-o", "json"); !strings.Contains(envelope, "last-box") || strings.Contains(envelope, "next_page_token") {
 		t.Errorf("as JSON: %s", envelope)
 	}
+	if capped := list("-o", "json", "--page-limit", "1", "--rsh-max-pages", "1"); !strings.Contains(capped, "next_page_token") {
+		t.Errorf("the first page only: %s", capped)
+	}
 	if page := list("-o", "json", "--page-token", "a+"); len(asked) != 1 || asked[0] != "a+" || !strings.Contains(page, "next_page_token") {
 		t.Errorf("one page: asked for %q, shows %s", asked, page)
 	}
@@ -380,6 +463,12 @@ func TestSandboxCommandsAreListed(t *testing.T) {
 		return out.String()
 	}
 	group, completion, dir := run("sandboxes", "--help"), run("__complete", "sandboxes", ""), t.TempDir()
+	if bare := run("sandboxes"); bare != group {
+		t.Errorf("without --help:\n%s", bare)
+	}
+	if help := run("help", "sandboxes", "create"); !strings.Contains(help, "idempotency-key") {
+		t.Errorf("help of create:\n%s", help)
+	}
 	if err := New(io.Discard, io.Discard).WriteReference(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
