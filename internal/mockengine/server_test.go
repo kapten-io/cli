@@ -255,6 +255,13 @@ func TestFixturesFollowTheirSchemas(t *testing.T) {
         of_%s: {type: string}
         version: {type: string, pattern: '^1\.[0-9]+$', maxLength: 5}`, kind, kind, kind)
 	}
+	// A second union, whose example is right although its type is not the first one.
+	schemas += `
+    chosen:
+      example: {type: B, of_B: b, version: "1.2"}
+      oneOf: [{$ref: '#/components/schemas/A'}, {$ref: '#/components/schemas/B'}]
+      discriminator: {propertyName: type, mapping: {A: '#/components/schemas/A', B: '#/components/schemas/B'}}`
+	body := "any"
 	operation := func(id, extension string) string {
 		return fmt.Sprintf(`
   /%s:
@@ -264,13 +271,15 @@ func TestFixturesFollowTheirSchemas(t *testing.T) {
       tags: [things]
       requestBody:
         required: true
-        content: {application/json: {schema: {$ref: '#/components/schemas/any'}}}
-      responses: {"204": {description: Done}}`, id, id, extension)
+        content: {application/json: {schema: {$ref: '#/components/schemas/%s'}}}
+      responses: {"204": {description: Done}}`, id, id, extension, body)
 	}
 	paths := ""
 	for i := range 8 {
 		paths += operation(fmt.Sprintf("create%d", i), fmt.Sprintf("x-cli-name: create%d", i))
 	}
+	body = "chosen"
+	paths += operation("create8", "x-cli-name: create8")
 	server := New(t, []byte(`openapi: 3.0.3
 info: {title: Test, version: "1"}
 paths:
@@ -286,8 +295,8 @@ components:
       discriminator:
         propertyName: type
         mapping:`+mapping+schemas+"\n"))
-	if len(server.Operations) != 8 {
-		t.Fatalf("%d operations, want the 8 that are commands", len(server.Operations))
+	if len(server.Operations) != 9 {
+		t.Fatalf("%d operations, want the 9 that are commands", len(server.Operations))
 	}
 	for _, operation := range server.Operations {
 		request, err := http.NewRequest(operation.Method, server.URL+operation.Path, bytes.NewReader(operation.Body))

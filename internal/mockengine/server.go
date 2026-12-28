@@ -231,7 +231,7 @@ func Build(data []byte) (*Server, error) {
 				// those format-generated values, without modifying canonical schemas.
 				for _, ref := range append(append(openapi3.Parameters{}, item.Parameters...), op.Parameters...) {
 					if ref.Value.Name == p.Name && ref.Value.In == p.In && ref.Value.Schema != nil {
-						value = normalizeValue(value, ref.Value.Schema.Value, fixture.ID+"/"+p.Name)
+						value = normalizeValue(value, ref.Value.Schema.Value, fixture.ID+"/"+p.Name, false)
 					}
 				}
 				text := fmt.Sprint(value)
@@ -494,23 +494,28 @@ func normalizeFixture(data []byte, schema *openapi3.Schema, key string) ([]byte,
 	if err := json.Unmarshal(data, &value); err != nil {
 		return nil, err
 	}
-	return json.Marshal(normalizeValue(value, schema, key))
+	value = normalizeValue(value, schema, key, false)
+	// A fixture that is right stays as it is.
+	if schema.VisitJSON(value) != nil {
+		value = normalizeValue(value, schema, key, true)
+	}
+	return json.Marshal(value)
 }
-func normalizeValue(value any, schema *openapi3.Schema, key string) any {
+func normalizeValue(value any, schema *openapi3.Schema, key string, repair bool) any {
 	if schema == nil || value == nil {
 		return value
 	}
 	for _, ref := range schema.AllOf {
-		value = normalizeValue(value, ref.Value, key)
+		value = normalizeValue(value, ref.Value, key, repair)
 	}
 	for _, ref := range schema.OneOf {
-		value = normalizeValue(value, ref.Value, key)
+		value = normalizeValue(value, ref.Value, key, repair)
 	}
 	for _, ref := range schema.AnyOf {
-		value = normalizeValue(value, ref.Value, key)
+		value = normalizeValue(value, ref.Value, key, repair)
 	}
 	// The generator fills the first schema of a oneOf, with the type of any of them.
-	if object, ok := value.(map[string]any); ok && schema.Discriminator != nil && len(schema.OneOf) > 0 {
+	if object, ok := value.(map[string]any); ok && repair && schema.Discriminator != nil && len(schema.OneOf) > 0 {
 		for name, ref := range schema.Discriminator.Mapping {
 			if ref == schema.OneOf[0].Ref {
 				object[schema.Discriminator.PropertyName] = name
@@ -518,10 +523,6 @@ func normalizeValue(value any, schema *openapi3.Schema, key string) any {
 		}
 	}
 	if text, ok := value.(string); ok {
-		// It also ignores maxLength for a text with a pattern.
-		if schema.MaxLength != nil && uint64(len(text)) > *schema.MaxLength {
-			return text[:*schema.MaxLength]
-		}
 		switch schema.Format {
 		case "uuid":
 			hash := sha256.Sum256([]byte("731/" + key))
@@ -535,20 +536,24 @@ func normalizeValue(value any, schema *openapi3.Schema, key string) any {
 		case "time":
 			return "03:04:05"
 		}
+		// The generator also ignores maxLength for a text with a pattern.
+		if repair && schema.MaxLength != nil && uint64(len(text)) > *schema.MaxLength {
+			return text[:*schema.MaxLength]
+		}
 	}
 	switch v := value.(type) {
 	case map[string]any:
 		for name, child := range v {
 			if ref := schema.Properties[name]; ref != nil {
-				v[name] = normalizeValue(child, ref.Value, key+"/"+name)
+				v[name] = normalizeValue(child, ref.Value, key+"/"+name, repair)
 			} else if ref := schema.AdditionalProperties.Schema; ref != nil {
-				v[name] = normalizeValue(child, ref.Value, key+"/"+name)
+				v[name] = normalizeValue(child, ref.Value, key+"/"+name, repair)
 			}
 		}
 	case []any:
 		if schema.Items != nil {
 			for i, child := range v {
-				v[i] = normalizeValue(child, schema.Items.Value, fmt.Sprintf("%s/%d", key, i))
+				v[i] = normalizeValue(child, schema.Items.Value, fmt.Sprintf("%s/%d", key, i), repair)
 			}
 		}
 	}
