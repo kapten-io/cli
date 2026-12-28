@@ -112,6 +112,10 @@ func (a *App) groupPage(ctx context.Context, group referenceGroup) (string, erro
 	writeFrontmatter(&b, "kapten "+group.name, sentence(group.description)+".", group.name)
 	fmt.Fprintf(&b, "Every command takes the [global flags](%s#global-flags).\n", referenceRoute)
 	for _, command := range commands {
+		if own, ok := a.sandboxCommand(command.name); ok && group.name == sandboxGroup {
+			writeOwnCommand(&b, group.name, own)
+			continue
+		}
 		help, err := a.helpText(ctx, []string{group.name, command.name})
 		if err != nil {
 			return "", err
@@ -257,55 +261,60 @@ func cobraPage(group, description, intro string, root *cobra.Command) string {
 		if cmd.Hidden || cmd.Name() == "help" || cmd.Name() == "completion" {
 			continue
 		}
-		name := "kapten " + group + " " + cmd.Name()
-		fmt.Fprintf(&b, "\n## %s\n\n", name)
-		text := cmd.Long
-		if text == "" {
-			text = cmd.Short + "."
-		}
-		paragraphs := strings.Split(text, "\n\n")
-		for i, paragraph := range paragraphs {
-			paragraphs[i] = prose(strings.ReplaceAll(paragraph, "\n", " "))
-		}
-		fmt.Fprintf(&b, "%s\n\n", strings.Join(paragraphs, "\n\n"))
-		usage := "kapten " + group + " " + cmd.Use
-		if cmd.HasAvailableFlags() {
-			usage += " [flags]"
-		}
-		fmt.Fprintf(&b, "```bash\n%s\n```\n", usage)
-		var flags [][2]string
-		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
-			if flag.Hidden || flag.Name == "help" {
-				return
-			}
-			name := "--" + flag.Name
-			if flag.Shorthand != "" {
-				name = "-" + flag.Shorthand + ", " + name
-			}
-			kind, usage := pflag.UnquoteUsage(flag)
-			if kind != "" {
-				name += " " + kind
-			}
-			if flag.DefValue != "" && flag.DefValue != "false" && flag.DefValue != "0" && flag.DefValue != "[]" {
-				usage += fmt.Sprintf(" (default: %s)", flag.DefValue)
-			}
-			flags = append(flags, [2]string{name, usage})
-		})
-		if len(flags) > 0 {
-			b.WriteString("\n| Flag | Description |\n| --- | --- |\n")
-			for _, flag := range flags {
-				fmt.Fprintf(&b, "| `%s` | %s |\n", flag[0], cell(flag[1]))
-			}
-		}
-		if cmd.Example != "" {
-			lines := strings.Split(cmd.Example, "\n")
-			for i := range lines {
-				lines[i] = strings.TrimSpace(lines[i])
-			}
-			fmt.Fprintf(&b, "\nExamples:\n\n```bash\n%s\n```\n", strings.Join(lines, "\n"))
-		}
+		writeOwnCommand(&b, group, cmd)
 	}
 	return b.String()
+}
+
+// writeOwnCommand documents one of Kapten's own commands.
+func writeOwnCommand(b *strings.Builder, group string, cmd *cobra.Command) {
+	name := "kapten " + group + " " + cmd.Name()
+	fmt.Fprintf(b, "\n## %s\n\n", name)
+	text := cmd.Long
+	if text == "" {
+		text = cmd.Short + "."
+	}
+	paragraphs := strings.Split(text, "\n\n")
+	for i, paragraph := range paragraphs {
+		paragraphs[i] = prose(strings.ReplaceAll(paragraph, "\n", " "))
+	}
+	fmt.Fprintf(b, "%s\n\n", strings.Join(paragraphs, "\n\n"))
+	usage := "kapten " + group + " " + cmd.Use
+	if cmd.HasAvailableFlags() && !cmd.DisableFlagsInUseLine {
+		usage += " [flags]"
+	}
+	fmt.Fprintf(b, "```bash\n%s\n```\n", usage)
+	var flags [][2]string
+	cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Hidden || flag.Name == "help" {
+			return
+		}
+		name := "--" + flag.Name
+		if flag.Shorthand != "" {
+			name = "-" + flag.Shorthand + ", " + name
+		}
+		kind, usage := pflag.UnquoteUsage(flag)
+		if kind != "" {
+			name += " " + kind
+		}
+		if flag.DefValue != "" && flag.DefValue != "false" && flag.DefValue != "0" && flag.DefValue != "[]" {
+			usage += fmt.Sprintf(" (default: %s)", flag.DefValue)
+		}
+		flags = append(flags, [2]string{name, usage})
+	})
+	if len(flags) > 0 {
+		b.WriteString("\n| Flag | Description |\n| --- | --- |\n")
+		for _, flag := range flags {
+			fmt.Fprintf(b, "| `%s` | %s |\n", flag[0], cell(flag[1]))
+		}
+	}
+	if cmd.Example != "" {
+		lines := strings.Split(cmd.Example, "\n")
+		for i := range lines {
+			lines[i] = strings.TrimSpace(lines[i])
+		}
+		fmt.Fprintf(b, "\nExamples:\n\n```bash\n%s\n```\n", strings.Join(lines, "\n"))
+	}
 }
 
 func indexPage(root string, groups []referenceGroup) string {

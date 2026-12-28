@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -85,7 +86,24 @@ func (a *App) complete(ctx context.Context, args []string) error {
 	if len(args) >= 2 && args[1] == "skills" {
 		return a.skillsContext(ctx, append([]string{args[0]}, args[2:]...))
 	}
-	if len(args) != 2 || (!strings.HasPrefix("auth", args[1]) && !strings.HasPrefix("skills", args[1])) {
+	var own []*cobra.Command
+	if len(args) > 2 && args[1] == sandboxGroup && hasSandboxes() {
+		if _, ok := a.sandboxCommand(args[2]); ok && len(args) > 3 {
+			return a.sandboxContext(ctx, append([]string{args[0]}, args[2:]...))
+		}
+		if len(args) == 3 {
+			own = a.sandboxCommands().Commands()
+		}
+	}
+	if len(args) == 2 {
+		own = []*cobra.Command{
+			{Use: "auth", Short: "Manage Kapten authentication contexts"},
+			{Use: "skills", Short: "Install the Kapten agent skill and MCP servers for coding agents"},
+		}
+	}
+	typed := args[len(args)-1]
+	own = slices.DeleteFunc(own, func(command *cobra.Command) bool { return !strings.HasPrefix(command.Name(), typed) })
+	if len(own) == 0 {
 		return a.resourceWithContext(ctx, args, "", true)
 	}
 	var output bytes.Buffer
@@ -103,16 +121,10 @@ func (a *App) complete(ctx context.Context, args []string) error {
 			fmt.Fprintln(a.Out, line)
 		}
 	}
-	for _, owned := range []struct{ name, description string }{
-		{"auth", "Manage Kapten authentication contexts"},
-		{"skills", "Install the Kapten agent skill and MCP servers for coding agents"},
-	} {
-		if !strings.HasPrefix(owned.name, args[1]) {
-			continue
-		}
-		suggestion := owned.name
+	for _, command := range own {
+		suggestion := command.Name()
 		if args[0] == cobra.ShellCompRequestCmd {
-			suggestion += "\t" + owned.description
+			suggestion += "\t" + command.Short
 		}
 		fmt.Fprintln(a.Out, suggestion)
 	}

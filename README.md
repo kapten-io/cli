@@ -169,6 +169,26 @@ when it waits for approval (a Terraform plan) and 124 when `--timeout` (30
 minutes by default) expired, leaving the run going. `--detach` returns the
 started run at once. Ctrl-C stops the wait, not the run.
 
+### Sandboxes
+
+The commands of the group `sandboxes` come from the API, except three that the
+embedded runtime cannot give, written in `internal/app/sandbox.go`. They exist
+once the embedded API has sandboxes.
+
+```bash
+kapten sandboxes upload <project-id> <environment-id> <sandbox-template-id> <sandbox-id> main.py
+kapten sandboxes exec <project-id> <environment-id> <sandbox-template-id> <sandbox-id> -- python main.py
+kapten sandboxes download <project-id> <environment-id> <sandbox-template-id> <sandbox-id> out/report.csv
+```
+
+`exec` prints the output as it comes and exits with the command's exit code. It
+exits 255 when the command did not start or its end is not known. When the
+connection breaks, it follows the output again from where it was, and never
+starts the command twice. Ctrl-C stops the command, and exits 130.
+
+`upload` and `download` copy one file of up to 64 MiB. A download that breaks
+off leaves the file of this machine as it was.
+
 ### Server mode
 
 With `KAPTEN_CLIENT_ID` set to an OAuth application's client id, commands

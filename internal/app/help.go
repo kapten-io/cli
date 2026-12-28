@@ -3,10 +3,12 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/kapten-io/cli/internal/spec"
+	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,6 +112,25 @@ func rewriteHelp(help string, root bool) string {
 	}
 	resources, _, _ = strings.Cut(resources, "\n\n")
 	return fmt.Sprintf(rootHelp, resources+"\n")
+}
+
+var commandColumn = regexp.MustCompile(`^  \S+\s+`)
+
+// withCommands adds Kapten's own commands to the ones that the help of a group lists.
+func withCommands(help string, commands []*cobra.Command) string {
+	const header = "Available Commands:\n"
+	before, rest, ok := strings.Cut(help, header)
+	if !ok {
+		return help
+	}
+	list, after, _ := strings.Cut(rest, "\n\n")
+	lines := strings.Split(list, "\n")
+	width := len(commandColumn.FindString(lines[0])) - 2
+	for _, command := range commands {
+		lines = append(lines, fmt.Sprintf("  %-*s%s", width, command.Name(), command.Short))
+	}
+	slices.Sort(lines)
+	return before + header + strings.Join(lines, "\n") + "\n\n" + after
 }
 
 // isRootHelp reports whether args ask for the root help page.

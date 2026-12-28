@@ -40,6 +40,7 @@ What runs in an environment:
 - **Application**: a long-running service built from a GitHub repository or pulled from a container image, with resources, ports, health checks, storage and scaling.
 - **Job**: a container that runs to completion, once or on a cron schedule.
 - **Database**: a database engine run by Kapten. The engines and the operations available on them (deploy, backups, restores, upgrades, maintenance) depend on the installed CLI: read `kapten databases --help`.
+- **Sandbox template**: the image that sandboxes start from, and the addresses that they may reach. A **sandbox** is a machine of its own for one task, such as running code that an agent wrote. It has a limited life, one hour by default, and is then deleted with its files. The installed CLI has them when `sandbox-templates` and `sandboxes` are in its help.
 
 A component's configuration is separate from its runs: each deploy or execution is a **run** with a status, timing and logs. `last_run_status` is the latest attempt, not the latest success. Query logs per run. Details: https://docs.kapten.io/concepts/components.md
 
