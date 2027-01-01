@@ -52,6 +52,15 @@ Supply every required field (`*`), keep enum spellings and units, and replace ev
 - Errors print one line on stderr with the HTTP status and exit with status 1; with `-o json` the error document goes to stdout.
 - `-v` adds request and response headers, `-vv` TLS details. Use them once to diagnose, and never quote authorization headers.
 
+## Run code in a sandbox
+
+When the CLI has the groups `sandbox-templates` and `sandboxes`, code can run in a machine of its own instead of the user's. Read the help of each operation, then:
+
+1. Create a sandbox of a deployed template. The operation takes a new UUID as its idempotency key: send the same one again when the answer was lost.
+2. Copy files with `upload` and `download`, one file of up to 64 MiB at a time, in `/data/workspace`.
+3. Run commands with `exec`. What follows `--` is the program and its arguments, and no shell reads it: for a pipe or a variable, run `sh -c '…'`. It prints the output as it comes and exits with the command's code, or with 255 when the command did not start or its end is not known. Do not start such a command again before you know that it does not run.
+4. Delete the sandbox at the end. A cluster runs few of them at once, and each is deleted with its files when its life ends.
+
 ## Mutate and verify
 
 1. Confirm the context (`kapten whoami`) and the parent hierarchy.

@@ -116,7 +116,16 @@ func (a *App) RunContext(runCtx context.Context, argv []string) error {
 			break
 		}
 	}
-	return a.resourceWithContext(runCtx, args, opts.Context, opts.Help)
+	own := args
+	if len(args) > 2 && args[0] == "help" {
+		own = []string{args[1], args[2], "--help"}
+	}
+	if len(own) > 1 && own[0] == sandboxGroup {
+		if _, ok := a.sandboxCommand(own[1]); ok {
+			return a.sandboxContext(runCtx, own[1:])
+		}
+	}
+	return a.resourceWithContext(runCtx, args, opts.Context, opts.Help || isSandboxGroupHelp(args))
 }
 
 func (a *App) resourceWithContext(runCtx context.Context, args []string, name string, showHelp bool) error {
@@ -148,6 +157,7 @@ func (a *App) resourceWithContext(runCtx context.Context, args []string, name st
 		return err
 	}
 	rootHelp := showHelp && isRootHelp(args) && !optionSet(args, "--help-all")
+	groupHelp := showHelp && isSandboxGroupHelp(args)
 	if !isCompletionRequest(args) {
 		args = withPaginatedOutputDefaults(args)
 		args = withHumanOutputDefault(args)
@@ -158,7 +168,13 @@ func (a *App) resourceWithContext(runCtx context.Context, args []string, name st
 		help = &bytes.Buffer{}
 		cli.Stdout = help
 		waits := len(args) >= 2 && waitCommands()[args[0]+" "+args[1]]
-		defer func() { fmt.Fprint(a.Out, withWaitHelp(rewriteHelp(help.String(), rootHelp), waits)) }()
+		defer func() {
+			text := withWaitHelp(rewriteHelp(help.String(), rootHelp), waits)
+			if groupHelp {
+				text = withCommands(text, a.sandboxCommands().Commands())
+			}
+			fmt.Fprint(a.Out, text)
+		}()
 	}
 	if err := cli.Run(call); err != nil {
 		if runCtx.Err() != nil {
@@ -214,7 +230,7 @@ func ensureRestishConfig() (string, error) {
 
 func withPaginatedOutputDefaults(args []string) []string {
 	// A page asked for is the only one fetched, wherever the flag stands.
-	if optionSet(args, "--page-number") && !optionSet(args, "--rsh-no-paginate") {
+	if (optionSet(args, "--page-number") || optionSet(args, "--page-token")) && !optionSet(args, "--rsh-no-paginate") {
 		args = addDefaults(args, "--rsh-no-paginate")
 	}
 	words := commandWords(args)
@@ -235,7 +251,7 @@ func withPaginatedOutputDefaults(args []string) []string {
 	if outputOptionsSet(args) || os.Getenv("RSH_OUTPUT_FORMAT") != "" || os.Getenv("RSH_FILTER") != "" {
 		// The collected answer names the page after the last one it holds.
 		if collect && !filterSet(args) && os.Getenv("RSH_FILTER") == "" && !rawOutputSet(args) {
-			args = addDefaults(args, "--rsh-filter", collectedPagesFilter(pageLimit(args)))
+			args = addDefaults(args, "--rsh-filter", collectedPagesFilter(pageLimit(args), every))
 		}
 		return args
 	}
@@ -253,9 +269,11 @@ func withPaginatedOutputDefaults(args []string) []string {
 
 // collectedPagesFilter keeps the collected envelope, whose pagination is the
 // first page's, and sets next_page to the page that holds the first record left
-// out, for pages of limit records.
-func collectedPagesFilter(limit int) string {
-	return fmt.Sprintf(`.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / %d | floor) end) else . end`, limit)
+// out, for pages of limit records. The envelope of a list with page tokens holds
+// the token of the second page, which is only right when it holds one page: it goes
+// with every page, or with more records than a page has.
+func collectedPagesFilter(limit int, every bool) string {
+	return fmt.Sprintf(`.body | if type == "object" and (.pagination | type) == "object" and (.records | type) == "array" then .pagination.next_page = (if (.records | length) >= .pagination.total_records then null else .pagination.current_page + ((.records | length) / %d | floor) end) elif type == "object" and (%t or (.records | type) == "array" and (.records | length) > %d) then del(.next_page_token) else . end`, limit, every, limit)
 }
 
 // defaultPageLimit is the Engine's page size when the caller sets none.
@@ -353,6 +371,8 @@ func defaultTableColumns(group, command string) string {
 		return "name,id,cloud_provider,state"
 	case "pipelines":
 		return "name,id,is_active,last_run_status,description"
+	case sandboxGroup:
+		return "name,id,status,created_at,expires_at"
 	default:
 		return ""
 	}

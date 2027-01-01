@@ -9,7 +9,7 @@ import (
 )
 
 // paginatedListCommands holds "<group> <command>" for every list command whose
-// operation takes a page number: only those answer with records to show as a
+// operation takes a page number, or the token of a page: only those answer with records to show as a
 // table. A list the Engine returns whole keeps its JSON envelope.
 var paginatedListCommands = sync.OnceValue(func() map[string]bool {
 	commands := map[string]bool{}
@@ -25,7 +25,7 @@ var paginatedListCommands = sync.OnceValue(func() map[string]bool {
 			}
 			paginated := false
 			for _, parameter := range op.Parameters {
-				if parameter.Value != nil && parameter.Value.In == "query" && parameter.Value.Name == "page[number]" {
+				if parameter.Value != nil && parameter.Value.In == "query" && (parameter.Value.Name == "page[number]" || parameter.Value.Name == "page_token") {
 					paginated = true
 				}
 			}

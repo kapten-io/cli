@@ -62,19 +62,25 @@ func waitSetup(t *testing.T, statuses ...string) *fakeRuns {
 	runs := &fakeRuns{statuses: statuses}
 	server := httptest.NewServer(runs)
 	t.Cleanup(server.Close)
+	loginTo(t, server.URL)
+	previous := pollInterval
+	pollInterval = time.Millisecond
+	t.Cleanup(func() { pollInterval = previous })
+	return runs
+}
+
+// loginTo saves a login whose API is at url.
+func loginTo(t *testing.T, url string) {
+	t.Helper()
 	t.Setenv("KAPTEN_CONFIG_DIR", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("KAPTEN_API_URL", server.URL)
-	if err := contextstore.Save(contextstore.Config{Version: 1, Active: "wait", Contexts: []contextstore.Context{{Name: "wait", APIURL: server.URL, CredentialKey: "wait"}}}); err != nil {
+	t.Setenv("KAPTEN_API_URL", url)
+	if err := contextstore.Save(contextstore.Config{Version: 1, Active: "wait", Contexts: []contextstore.Context{{Name: "wait", APIURL: url, CredentialKey: "wait"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := credentialstore.New("kapten", contextstore.CredentialsPath()).Set("wait", keyed(t, credentialstore.Token{AccessToken: "wait-token", TokenType: "Bearer"})); err != nil {
 		t.Fatal(err)
 	}
-	previous := pollInterval
-	pollInterval = time.Millisecond
-	t.Cleanup(func() { pollInterval = previous })
-	return runs
 }
 
 func runWait(t *testing.T, args ...string) (string, string, error) {

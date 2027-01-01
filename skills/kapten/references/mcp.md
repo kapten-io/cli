@@ -11,6 +11,7 @@ Kapten's MCP server is `https://mcp.kapten.io/mcp` (Streamable HTTP). It has a t
 - Only the user can approve the page. Ask them to check the name of the application and to choose the organization and the access.
 - **Read only** is enough to list resources and read runs and logs. **Read and write** is needed to create, change, deploy or delete.
 - The connection keeps one organization. To use another, or to change the access, disconnect the server in the client and connect it again.
+- A call has 1 MiB at most, files included.
 
 ## CLI or MCP
 
